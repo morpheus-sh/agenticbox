@@ -365,6 +365,7 @@ agenticbox health                      # health check
 | `network-control` | Network policy enforcement (allowlist/localhost/offline) — only whitelisted domains pass |
 | `shared-types` | Common types: Session, ModelConfig, PermissionSet, AgentIdentity |
 | `policy-engine` | Deterministic policy evaluation — Allow/Deny decisions with structured reasons |
+| `policy-kernel` | The policy decision function itself: `no_std`, zero dependencies, no unsafe — the part meant for formal verification ([docs/policy-kernel.md](docs/policy-kernel.md)) |
 | `audit-log` | Tamper-evident JSONL audit log with SHA-256 chain hashing, rotation, and verification |
 | `session-manager` | SQLite-backed session tracking, identity management, credential storage |
 | `agent-loop` | Builtin agent mode — local LLM inference loop with tool call governance |

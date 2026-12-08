@@ -5,6 +5,8 @@ edition.workspace = true
 
 [dependencies]
 shared-types = { path = "../shared-types" }
+# The verified decision core: no_std, zero transitive deps.
+policy-kernel = { path = "../policy-kernel" }
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true

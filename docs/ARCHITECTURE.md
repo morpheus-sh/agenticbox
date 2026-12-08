@@ -12,7 +12,9 @@
 - `session-manager`: SQLite-backed session storage.
 - `model-router`: Unified model provider trait + OpenAI adapter.
 - `tool-protocol`: Tool trait and definitions.
-- `policy-engine`: Permission evaluation.
+- `policy-engine`: Permission evaluation (serde decoding + `Reason` rendering).
+- `policy-kernel`: The verdict function itself — `no_std`, zero dependencies, no
+  unsafe, so it can be formally verified. See `docs/policy-kernel.md`.
 - `network-control`: Network policy enforcement.
 - `fs-guard`: Filesystem path validation.
 

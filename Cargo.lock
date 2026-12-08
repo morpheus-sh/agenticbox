@@ -3441,12 +3441,17 @@ dependencies = [
 name = "policy-engine"
 version = "0.1.0"
 dependencies = [
+ "policy-kernel",
  "serde",
  "serde_json",
  "shared-types",
  "thiserror 1.0.69",
  "tracing",
 ]
+
+[[package]]
+name = "policy-kernel"
+version = "0.1.0"
 
 [[package]]
 name = "polyval"

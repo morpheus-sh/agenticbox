@@ -1,3 +1,4 @@
+use policy_kernel::{Action, FsAccess, Grants, Network, Reason, Verdict};
 use serde::{Deserialize, Serialize};
 use shared_types::{FsPermission, NetworkPolicy, PermissionSet};
 use tracing::info;
@@ -31,82 +32,62 @@ impl PolicyEngine {
         Self
     }
 
+    /// Thin, impure adapter over [`policy_kernel::decide`].
+    ///
+    /// This function may not decide anything: it only decodes `PolicyRequest`
+    /// into kernel types and renders the kernel's [`Reason`] as a message.
+    /// Any verdict logic added here is a bug - it would escape the verified
+    /// core. See `docs/policy-kernel.md`.
     pub fn evaluate(&self, req: PolicyRequest) -> PolicyDecision {
         info!("Evaluating policy: {} on {}", req.action, req.resource);
-        match req.action.as_str() {
-            "terminal:exec" => {
-                if req.permissions.terminal {
-                    PolicyDecision::Allow
-                } else {
-                    PolicyDecision::Deny("Terminal access not granted".into())
-                }
-            }
-            "fs:read" => match req.permissions.filesystem {
-                FsPermission::ReadOnly | FsPermission::ReadWrite => PolicyDecision::Allow,
-                _ => PolicyDecision::Deny("Filesystem read not granted".into()),
-            },
-            "fs:write" => match req.permissions.filesystem {
-                FsPermission::ReadWrite => PolicyDecision::Allow,
-                _ => PolicyDecision::Deny("Filesystem write not granted".into()),
-            },
-            "browser:use" => {
-                if req.permissions.browser {
-                    PolicyDecision::Allow
-                } else {
-                    PolicyDecision::Deny("Browser access not granted".into())
-                }
-            }
-            "network:outbound" => {
-                let host = host_of(&req.resource);
-                match &req.permissions.network {
-                    NetworkPolicy::Full => PolicyDecision::Allow,
-                    NetworkPolicy::Allowlist(domains) => {
-                        if domains.iter().any(|d| host_matches(&host, d)) {
-                            PolicyDecision::Allow
-                        } else {
-                            PolicyDecision::Deny("Domain not in allowlist".into())
-                        }
-                    }
-                    NetworkPolicy::LocalhostOnly => {
-                        if host == "localhost" || host == "127.0.0.1" {
-                            PolicyDecision::Allow
-                        } else {
-                            PolicyDecision::Deny("Only localhost allowed".into())
-                        }
-                    }
-                    NetworkPolicy::Offline => PolicyDecision::Deny("Network is offline".into()),
-                }
-            }
-            _ => PolicyDecision::Deny("Unknown action".into()),
+        to_decision(self.verdict(&req))
+    }
+
+    /// The verdict, without the message rendering. Exposed so callers (and
+    /// tests) can branch on structured reasons instead of strings.
+    pub fn verdict(&self, req: &PolicyRequest) -> Verdict {
+        let allowlist: Vec<&str> = match &req.permissions.network {
+            NetworkPolicy::Allowlist(domains) => domains.iter().map(|d| d.as_str()).collect(),
+            _ => Vec::new(),
+        };
+        let grants = Grants {
+            terminal: req.permissions.terminal,
+            filesystem: fs_access(&req.permissions.filesystem),
+            browser: req.permissions.browser,
+            network: network(&req.permissions.network, &allowlist),
+        };
+        match Action::parse(&req.action) {
+            Some(action) => policy_kernel::decide(action, &grants, &req.resource),
+            None => Verdict::deny(Reason::UnknownAction),
         }
     }
 }
 
-/// Extract the lowercased hostname from a URL-like string (mirrors
-/// `network_control`'s helper, kept local to avoid a cross-crate dependency).
-fn host_of(destination: &str) -> String {
-    let after_scheme = destination
-        .split_once("://")
-        .map(|(_, rest)| rest)
-        .unwrap_or(destination);
-    let authority = after_scheme
-        .split(['/', '?', '#'])
-        .next()
-        .unwrap_or(after_scheme);
-    let host = authority
-        .rsplit_once('@')
-        .map(|(_, rest)| rest)
-        .unwrap_or(authority);
-    let host = host.rsplit_once(':').map(|(h, _)| h).unwrap_or(host);
-    host.to_lowercase()
+fn fs_access(perm: &FsPermission) -> FsAccess {
+    match perm {
+        FsPermission::Deny => FsAccess::Deny,
+        FsPermission::ReadOnly => FsAccess::ReadOnly,
+        FsPermission::ReadWrite => FsAccess::ReadWrite,
+    }
 }
 
-fn host_matches(host: &str, allowed: &str) -> bool {
-    let allowed = allowed.trim().to_lowercase();
-    if allowed.is_empty() {
-        return false;
+fn network<'a>(policy: &NetworkPolicy, allowlist: &'a [&'a str]) -> Network<'a> {
+    match policy {
+        NetworkPolicy::Offline => Network::Offline,
+        NetworkPolicy::LocalhostOnly => Network::LocalhostOnly,
+        NetworkPolicy::Allowlist(_) => Network::Allowlist(allowlist),
+        NetworkPolicy::Full => Network::Full,
     }
-    host == allowed || host.ends_with(&format!(".{allowed}"))
+}
+
+fn to_decision(verdict: Verdict) -> PolicyDecision {
+    match verdict.reason {
+        None if verdict.allow => PolicyDecision::Allow,
+        Some(reason) => PolicyDecision::Deny(reason.message().to_string()),
+        // Unreachable by the kernel's verdict-discipline invariant; deny is the
+        // safe fallback if that invariant is ever broken.
+        None => PolicyDecision::Deny(Reason::UnknownAction.message().to_string()),
+    }
 }
 
 #[cfg(test)]
