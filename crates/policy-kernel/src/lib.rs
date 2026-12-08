@@ -37,6 +37,11 @@
 #![forbid(unsafe_code)]
 #![deny(clippy::indexing_slicing)]
 
+/// Bounded model-checking harnesses (invariants 1–6). Compiled only under
+/// `cargo kani`; adds nothing to the shipped crate.
+#[cfg(kani)]
+mod kani_proofs;
+
 /// A policy action, parsed from the wire string.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Action {
