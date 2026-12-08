@@ -9,3 +9,9 @@ edition.workspace = true
 
 [lib]
 path = "src/lib.rs"
+
+# The proof harnesses live behind `#[cfg(kani)]`. Kani sets that cfg itself and
+# is never a cargo feature (the shipped crate must not grow a dependency graph),
+# so the cfg is declared here to keep `clippy -D warnings` quiet outside Kani.
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(kani)"] }
