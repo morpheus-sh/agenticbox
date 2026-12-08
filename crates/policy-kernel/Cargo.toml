@@ -1,0 +1,11 @@
+[package]
+name = "policy-kernel"
+version.workspace = true
+edition.workspace = true
+
+# Intentionally EMPTY. The kernel must stay dependency-free: no serde, no
+# tracing, no allocation, no FFI. See docs/policy-kernel.md for why.
+[dependencies]
+
+[lib]
+path = "src/lib.rs"
