@@ -9,36 +9,14 @@
 use std::path::PathBuf;
 use std::process::Command;
 
+/// Path to the compiled `agenticbox` binary.
+///
+/// `CARGO_BIN_EXE_agenticbox` is set by Cargo to an absolute path and respects
+/// `CARGO_TARGET_DIR`, a non-default `--target-dir`, and cross-compilation
+/// targets. Reconstructing `<workspace>/target/debug` by hand breaks in all
+/// three cases.
 fn binary() -> PathBuf {
-    let target_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("..")
-        .join("..")
-        .join("target")
-        .join(if cfg!(debug_assertions) {
-            "debug"
-        } else {
-            "release"
-        });
-
-    // Some test runners use target/debug, some use target/{profile}
-    let bin_name = if cfg!(windows) {
-        "agenticbox.exe"
-    } else {
-        "agenticbox"
-    };
-
-    let direct = target_dir.join(bin_name);
-    if direct.exists() {
-        return direct;
-    }
-
-    // Fallback: try target/debug from workspace root
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("..")
-        .join("..")
-        .join("target")
-        .join("debug")
-        .join(bin_name)
+    PathBuf::from(env!("CARGO_BIN_EXE_agenticbox"))
 }
 
 #[test]
