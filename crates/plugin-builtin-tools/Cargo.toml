@@ -1,0 +1,14 @@
+[package]
+name = "plugin-builtin-tools"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+harness-core = { path = "../harness-core" }
+fs-guard = { path = "../fs-guard" }
+network-control = { path = "../network-control" }
+shared-types = { path = "../shared-types" }
+serde_json.workspace = true
+anyhow.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
