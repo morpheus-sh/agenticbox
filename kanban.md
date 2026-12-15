@@ -35,7 +35,65 @@ AgenticBox gives AI agents real power — terminal, filesystem, browser, network
 
 ---
 
-## 🟡 NEXT
+## 🟡 NEXT — Engineering tickets
+
+### AB-1 (P0) — policy-kernel: verifiable decision core
+**What:** Extract the verdict core into its own `#![no_std]`, `#![forbid(unsafe_code)]`, zero-dependency crate `crates/policy-kernel` (`decide(Action, &Grants, &str) -> Verdict`, `Action::parse`, `Grants`/`FsAccess`/`Network`, `host_of`, `host_matches`, `Reason::message`). `PolicyEngine::evaluate` becomes a thin adapter with no verdict logic of its own. Spec: `docs/policy-kernel.md` (restore from `284a725:docs/policy-kernel.md`).
+**Done when:**
+- [ ] `crates/policy-kernel` builds with an empty `[dependencies]`, `no_std`, `forbid(unsafe_code)`, `deny(clippy::indexing_slicing)`, no `unwrap`/`expect`
+- [ ] `crates/policy-kernel/tests/invariants.rs` passes (invariants 1–6: `verdict_is_always_consistent`, `allow_never_carries_a_reason`, `allow_is_monotone_under_strengthening`, `allowlist_allow_has_a_witness`, `localhost_only_is_exact`, `unknown_actions_deny`, plus host extraction/matching cases)
+- [ ] `crates/policy-engine/tests/kernel_equivalence.rs`: frozen `legacy_evaluate` oracle, >10,000-case matrix, `checked > 10_000` and skew assertions pass (invariant 7)
+- [ ] `scripts/kani.sh` (9 harnesses, `--unwind 10`, 8-byte ASCII bound) verifies under WSL
+- [ ] CI clippy list includes `policy-kernel`; fmt/clippy/tests green
+**Refs:** branch `feat/policy-kernel` tip `284a725` (still in the object store — branch can be recreated from that hash; 3 commits: `8d87fd5`, `2166861`, `284a725`; 13 files +1600/−97). Next verification route after Kani: Verus on `decide` + `host_matches` (closes the bounded-length gap); anneal needs Nix + bubblewrap in WSL.
+**Lang:** Rust (crate) + Kani script.
+
+### AB-2 (P1) — audit-trail hardening
+**What:** Main already has the `audit-log` crate and the `audit` subcommand; land the MoA-review fixes: `verify_chain_with_rotations`, `verify_chain_ext`, `rotate_locked`, `newest_rotated_tip`, `list_rotated_files_oldest_first`, plus the tests for trailing partial line, corrupt middle line, log-after-partial-tail linkage, rotated-file swap detection, genesis-first-entry-after-empty-rotation.
+**Done when:**
+- [ ] The 5 branch tests pass on main
+- [ ] fmt/clippy/tests green
+**Refs:** deleted `feat/audit-trail` commits `683d977`, `f475a4c`, `65e39db`, `aff0e7b`, `2888250` (main's `audit-log` has 60 fns vs branch's 73).
+**Lang:** Rust (crate + CLI).
+
+### AB-3 (P1) — any-agent-one-policy: `agenticbox guard`
+**What:** Enforce one policy across any agent and emit a verifiable trail — `agenticbox guard` (new `apps/cli/src/guard.rs`, routing in `apps/cli/src/main.rs`, +336 lines; original commit `aefceb7`).
+**Done when:**
+- [ ] `guard` subcommand runs a non-AgenticBox agent under policy and emits a verifiable trail
+- [ ] CLI integration test covers it; fmt/clippy/tests green
+**Refs:** deleted `feat/any-agent-one-policy`.
+**Lang:** Rust (CLI).
+
+### AB-4 (P1) — route agent-loop tool dispatch through `harness-core` plugins
+**What:** `crates/harness-core` (microkernel + plugin registry) and `crates/plugin-builtin-tools` (fs/network/exec tools as plugins) landed with AGX-001 exec hardening (allowlisted read-only programs only). Still to do: wire `agent-loop` tool dispatch through the plugin registry.
+**Done when:**
+- [ ] `agent-loop` dispatches tools through `harness-core` plugins
+- [ ] clippy + tests cover both crates (CI list already updated)
+**Refs:** `441404f`, `02c9265`.
+**Lang:** Rust (crates + agent-loop).
+
+### AB-5 (P2) — decide the tool-plugin layer vs `agent-modules`
+**What:** `harness-core` is the pi-style tool-plugin layer; `agent-modules` is deny-only hooks on the agent loop. Decide whether a tool-plugin layer still belongs or whether `agent-modules` + `policy-engine` cover it. If it stays, define its intended overlap with `agent-modules`; if not, remove the dead half.
+**Done when:**
+- [ ] Written decision in `docs/` naming which layer owns tool dispatch and what is removed (if anything)
+**Lang:** Design note.
+
+### AB-6 (P3) — verticals / landing content
+**What:** Branch additions (`feat/security-analyst-vertical`, `-clean`, `feat/real-demo`, `draft/vertical-platform-positioning`) were superseded by main: main already has `agents/security-analyst/`, `case-study/`, `builtin` execution mode and the demo. Only cosmetics (pacing/label tweaks, landing copy) may be worth porting.
+**Done when:**
+- [ ] Verified nothing from those branches is missing on main, or the missing cosmetic pick is ported
+**Lang:** —.
+
+### AB-7 (P4) — pentest evidence + AGX-006 (LOW, open)
+**What:** AGX-001 (CRITICAL, merged `02c9265`), AGX-002 (HIGH), AGX-003/004/005 (MEDIUM) fixed; "0 escapes, 0 canary hits" on both lanes. AGX-006 LOW still open. Re-verify the pentest doc claims against the merged tree (not re-probed since the merge).
+**Done when:**
+- [ ] AGX-006 fixed or accepted with a written rationale
+- [ ] Pentest doc reflects the merged tree (`441404f`)
+**Lang:** Rust / docs.
+
+---
+
+## 🟡 NEXT (product)
 
 - Browser automation (Playwright) — agents that browse with network guardrails
 - Persistent sessions — `agenticbox deploy` for long-running agents
