@@ -40,11 +40,11 @@ AgenticBox gives AI agents real power — terminal, filesystem, browser, network
 ### AB-1 (P0) — policy-kernel: verifiable decision core
 **What:** Extract the verdict core into its own `#![no_std]`, `#![forbid(unsafe_code)]`, zero-dependency crate `crates/policy-kernel` (`decide(Action, &Grants, &str) -> Verdict`, `Action::parse`, `Grants`/`FsAccess`/`Network`, `host_of`, `host_matches`, `Reason::message`). `PolicyEngine::evaluate` becomes a thin adapter with no verdict logic of its own. Spec: `docs/policy-kernel.md` (restore from `284a725:docs/policy-kernel.md`).
 **Done when:**
-- [ ] `crates/policy-kernel` builds with an empty `[dependencies]`, `no_std`, `forbid(unsafe_code)`, `deny(clippy::indexing_slicing)`, no `unwrap`/`expect`
-- [ ] `crates/policy-kernel/tests/invariants.rs` passes (invariants 1–6: `verdict_is_always_consistent`, `allow_never_carries_a_reason`, `allow_is_monotone_under_strengthening`, `allowlist_allow_has_a_witness`, `localhost_only_is_exact`, `unknown_actions_deny`, plus host extraction/matching cases)
-- [ ] `crates/policy-engine/tests/kernel_equivalence.rs`: frozen `legacy_evaluate` oracle, >10,000-case matrix, `checked > 10_000` and skew assertions pass (invariant 7)
-- [ ] `scripts/kani.sh` (9 harnesses, `--unwind 10`, 8-byte ASCII bound) verifies under WSL
-- [ ] CI clippy list includes `policy-kernel`; fmt/clippy/tests green
+- [x] `crates/policy-kernel` builds with an empty `[dependencies]`, `no_std`, `forbid(unsafe_code)`, `deny(clippy::indexing_slicing)`, no `unwrap`/`expect`
+- [x] `crates/policy-kernel/tests/invariants.rs` passes (invariants 1–6: `verdict_is_always_consistent`, `allow_never_carries_a_reason`, `allow_is_monotone_under_strengthening`, `allowlist_allow_has_a_witness`, `localhost_only_is_exact`, `unknown_actions_deny`, plus host extraction/matching cases)
+- [x] `crates/policy-engine/tests/kernel_equivalence.rs`: frozen `legacy_evaluate` oracle, >10,000-case matrix, `checked > 10_000` and skew assertions pass (invariant 7)
+- [x] `scripts/kani.sh` (9 harnesses, `--unwind 10`, 8-byte ASCII bound) verifies under WSL
+- [x] CI clippy list includes `policy-kernel`; fmt/clippy/tests green
 **Refs:** branch `feat/policy-kernel` tip `284a725` (still in the object store — branch can be recreated from that hash; 3 commits: `8d87fd5`, `2166861`, `284a725`; 13 files +1600/−97). Next verification route after Kani: Verus on `decide` + `host_matches` (closes the bounded-length gap); anneal needs Nix + bubblewrap in WSL.
 **Lang:** Rust (crate) + Kani script.
 
