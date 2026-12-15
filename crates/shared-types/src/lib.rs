@@ -17,7 +17,6 @@ pub struct AgentIdentity {
     pub vertical: Option<String>,
     pub created_at: DateTime<Utc>,
     pub status: IdentityStatus,
-    pub trust_score: i32,
 }
 
 /// Lifecycle status of an agent identity.
@@ -382,12 +381,10 @@ mod tests {
             vertical: Some("customer-support".into()),
             created_at: chrono::Utc::now(),
             status: IdentityStatus::Active,
-            trust_score: 10,
         };
         let json = serde_json::to_string(&identity).unwrap();
         let deserialized: AgentIdentity = serde_json::from_str(&json).unwrap();
         assert_eq!(deserialized.name, "aria-support");
-        assert_eq!(deserialized.trust_score, 10);
         assert_eq!(deserialized.status, IdentityStatus::Active);
     }
 
