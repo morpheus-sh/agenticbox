@@ -2,6 +2,9 @@ use serde::{Deserialize, Serialize};
 use shared_types::{FsPermission, NetworkPolicy, PermissionSet};
 use tracing::info;
 
+pub mod semantic;
+pub use semantic::{GatedDecision, ScorerError, SemanticScorer, SemanticVerdict, ThresholdGate};
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PolicyRequest {
     pub action: String,

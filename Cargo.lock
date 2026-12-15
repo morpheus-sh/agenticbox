@@ -1929,6 +1929,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "harness-core"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "serde_json",
+]
+
+[[package]]
 name = "hashbrown"
 version = "0.12.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3387,6 +3395,20 @@ dependencies = [
  "quick-xml",
  "serde",
  "time",
+]
+
+[[package]]
+name = "plugin-builtin-tools"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "fs-guard",
+ "harness-core",
+ "network-control",
+ "serde_json",
+ "shared-types",
+ "thiserror 1.0.69",
+ "tracing",
 ]
 
 [[package]]
