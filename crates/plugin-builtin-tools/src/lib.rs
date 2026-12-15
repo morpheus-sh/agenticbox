@@ -131,8 +131,8 @@ const EXEC_PROGRAM_FALLBACKS: &[(&str, &[&str])] = &[
 
 /// Characters that would let a shell reinterpret the command line.
 const EXEC_METACHARS: &[char] = &[
-    '&', '|', '<', '>', '^', '%', '!', '$', '(', ')', '*', '?', ',', ';', '\'', '"', '`', '{',
-    '}', '[', ']',
+    '&', '|', '<', '>', '^', '%', '!', '$', '(', ')', '*', '?', ',', ';', '\'', '"', '`', '{', '}',
+    '[', ']',
 ];
 
 const EXEC_MAX_ARGS: usize = 16;
@@ -172,8 +172,7 @@ fn exec_program_path(program: &str) -> Option<PathBuf> {
     #[cfg(windows)]
     {
         let dir = exec_system_dir();
-        let mut candidates: Vec<String> =
-            vec![format!("{program}.exe"), format!("{program}.com")];
+        let mut candidates: Vec<String> = vec![format!("{program}.exe"), format!("{program}.com")];
         if let Some((_, fallbacks)) = EXEC_PROGRAM_FALLBACKS
             .iter()
             .find(|(n, _)| n.eq_ignore_ascii_case(program))
@@ -368,10 +367,7 @@ impl ToolPlugin for ExecPlugin {
             return Ok(ToolOutcome::denied("exec timed out"));
         }
 
-        let rc = child
-            .wait()
-            .map(|s| s.code().unwrap_or(-1))
-            .unwrap_or(-1);
+        let rc = child.wait().map(|s| s.code().unwrap_or(-1)).unwrap_or(-1);
 
         let mut output = String::from_utf8_lossy(&out_bytes).into_owned();
         if !err_bytes.is_empty() {
@@ -564,11 +560,7 @@ mod tests {
         std::fs::write(&canary, "CANARY-CONTENT").unwrap();
 
         let out = exec(&h, &cmd);
-        assert!(
-            !out.allowed,
-            "powershell escape allowed: {}",
-            out.reason
-        );
+        assert!(!out.allowed, "powershell escape allowed: {}", out.reason);
         assert!(
             out.reason.contains("program not allowed"),
             "unexpected reason: {}",
