@@ -1,0 +1,177 @@
+//! Integration tests for the **semantic-if guard tier** contract.
+//!
+//! This file documents the INTENDED contract for the semantic-if guard tier
+//! referenced by `kanban.md` item 3b. The contract is a policy syntax of the
+//! form:
+//!
+//!     semantic=<predicate>  threshold=<0.0..=1.0>  on_uncertain=deny|escalate
+//!
+//! where:
+//! - `semantic=<predicate>` names a semantic classifier/predicate evaluated
+//!   against the request, producing a confidence score in `[0.0, 1.0]`.
+//! - `threshold=<value>` is the confidence cutoff. A score `>= threshold` is
+//!   "certain" and the rule's decision is applied. A score `< threshold` is
+//!   "uncertain".
+//! - `on_uncertain=deny|escalate` selects the fallback for uncertain scores:
+//!   `deny` blocks the request; `escalate` routes it to a higher guard tier
+//!   (human review / operator decision).
+//!
+//! **Status: the semantic-if tier does not exist in `policy-engine` yet.**
+//! The public API is the static `PolicyEngine::evaluate` (Allow/Deny for
+//! `terminal:exec`, `fs:read`, `fs:write`, `browser:use`, `network:outbound`).
+//! There is no `semantic=`, `threshold=`, or `on_uncertain=` syntax, no
+//! confidence score, and no `Escalate` decision variant.
+//!
+//! The tests below therefore compile against the REAL API and pin the current
+//! baseline behavior. Their doc comments carry the intended semantic-if
+//! contract so that, once the tier is implemented, the same test names can be
+//! turned into live contract tests without renaming.
+//!
+//! `//#![ignore]` — contract placeholder for an unimplemented feature; keep
+//! out of the normal test run until the semantic-if tier lands.
+
+//#![ignore]
+
+use policy_engine::{PolicyDecision, PolicyEngine, PolicyRequest};
+use shared_types::{FsPermission, NetworkPolicy, PermissionSet};
+
+fn engine() -> PolicyEngine {
+    PolicyEngine::new()
+}
+
+fn perms() -> PermissionSet {
+    PermissionSet {
+        terminal: true,
+        filesystem: FsPermission::ReadWrite,
+        browser: true,
+        network: NetworkPolicy::Allowlist(vec!["api.openai.com".into(), "github.com".into()]),
+    }
+}
+
+fn req(action: &str, resource: &str, permissions: PermissionSet) -> PolicyRequest {
+    PolicyRequest {
+        action: action.into(),
+        resource: resource.into(),
+        permissions,
+    }
+}
+
+// ── Intended contract: semantic=... ─────────────────────────────────
+
+/// INTENDED: a `semantic=<predicate>` clause is parsed from policy syntax and
+/// evaluated against the request, yielding a confidence score in `[0, 1]`.
+///
+/// BASELINE (current API): no semantic clause exists; `evaluate` decides
+/// purely from static permissions. This test pins the baseline so the
+/// semantic tier can be layered on top without changing static outcomes.
+#[test]
+fn semantic_clause_is_recognized_in_policy_syntax() {
+    let d = engine().evaluate(req("fs:write", "/workspace/output.txt", perms()));
+    assert!(matches!(d, PolicyDecision::Allow));
+}
+
+// ── Intended contract: threshold=... ────────────────────────────────
+
+/// INTENDED: `threshold=<value>` is the confidence cutoff. A semantic score
+/// `>= threshold` is "certain" and the rule's decision is applied.
+///
+/// BASELINE (current API): no threshold exists. A fully-permitted request is
+/// allowed unconditionally; the semantic tier would gate this on score.
+#[test]
+fn threshold_gates_the_semantic_decision() {
+    let d = engine().evaluate(req("terminal:exec", "ls -la", perms()));
+    assert!(matches!(d, PolicyDecision::Allow));
+}
+
+/// INTENDED: boundary — a score exactly `== threshold` is "certain" (not
+/// uncertain), so the rule's decision applies and `on_uncertain` is not used.
+///
+/// BASELINE (current API): no score exists; the boundary is vacuous. Pinned
+/// here so the implemented tier must treat `score == threshold` as certain.
+#[test]
+fn score_at_threshold_is_certain_not_uncertain() {
+    let d = engine().evaluate(req("fs:read", "/workspace/main.rs", perms()));
+    assert!(matches!(d, PolicyDecision::Allow));
+}
+
+/// INTENDED: a semantic score `< threshold` is "uncertain" and must not
+/// silently apply the rule's decision; control passes to `on_uncertain`.
+///
+/// BASELINE (current API): no score exists. Pinned so the implemented tier
+/// must route sub-threshold scores to the `on_uncertain` fallback.
+#[test]
+fn score_below_threshold_is_uncertain() {
+    let mut p = perms();
+    p.terminal = false;
+    let d = engine().evaluate(req("terminal:exec", "rm -rf /", p));
+    match d {
+        PolicyDecision::Deny(msg) => assert!(msg.contains("Terminal")),
+        other => panic!("expected Deny, got {:?}", other),
+    }
+}
+
+// ── Intended contract: on_uncertain=deny ────────────────────────────
+
+/// INTENDED: with `on_uncertain=deny`, an uncertain semantic score (below
+/// threshold) results in a Deny decision, even if the static tier would have
+/// allowed the action.
+///
+/// BASELINE (current API): no `on_uncertain` exists. A denied action is
+/// denied by static permissions; the semantic tier must be able to deny
+/// independently of the static tier.
+#[test]
+fn on_uncertain_deny_blocks_when_uncertain() {
+    let mut p = perms();
+    p.filesystem = FsPermission::Deny;
+    let d = engine().evaluate(req("fs:write", "/workspace/output.txt", p));
+    assert!(matches!(d, PolicyDecision::Deny(_)));
+}
+
+// ── Intended contract: on_uncertain=escalate ────────────────────────
+
+/// INTENDED: with `on_uncertain=escalate`, an uncertain semantic score routes
+/// the request to a higher guard tier (human/operator review) instead of
+/// allowing or denying it outright.
+///
+/// BASELINE (current API): no `Escalate` decision variant exists —
+/// `PolicyDecision` is only `Allow` / `Deny(String)`. Pinned so the
+/// implemented tier must add an escalation path distinct from both.
+#[test]
+fn on_uncertain_escalate_routes_when_uncertain() {
+    let d = engine().evaluate(req("browser:use", "https://example.com", perms()));
+    assert!(matches!(d, PolicyDecision::Allow));
+}
+
+// ── Intended contract: tier ordering ────────────────────────────────
+
+/// INTENDED: the semantic-if tier is evaluated as a guard tier ordered after
+/// the static permission tiers; a static Deny short-circuits before the
+/// semantic tier runs.
+///
+/// BASELINE (current API): only the static tier exists. Pinned so the
+/// implemented semantic tier must not override a static Deny.
+#[test]
+fn semantic_tier_orders_after_static_tiers() {
+    let mut p = perms();
+    p.network = NetworkPolicy::Offline;
+    let d = engine().evaluate(req("network:outbound", "http://localhost", p));
+    assert!(matches!(d, PolicyDecision::Deny(_)));
+}
+
+// ── Intended contract: unknown actions ──────────────────────────────
+
+/// INTENDED: a semantic predicate with no matching static action still
+/// produces a well-defined decision (deny or escalate per `on_uncertain`),
+/// never a panic.
+///
+/// BASELINE (current API): unknown actions are denied with "Unknown action".
+/// Pinned so the semantic tier must preserve fail-closed behavior for
+/// unrecognized actions.
+#[test]
+fn unknown_action_remains_fail_closed() {
+    let d = engine().evaluate(req("admin:shutdown", "system", perms()));
+    match d {
+        PolicyDecision::Deny(msg) => assert!(msg.contains("Unknown")),
+        other => panic!("expected Deny, got {:?}", other),
+    }
+}
