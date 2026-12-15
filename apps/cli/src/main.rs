@@ -1052,6 +1052,27 @@ struct AgentManifest {
     /// Values are provisioned via `agenticbox credentials set`, never in TOML.
     #[serde(default)]
     credentials: AgentCredentials,
+    /// Opt-in modules. Unknown module names are rejected at load time so a
+    /// typo cannot silently disable a governance hook.
+    #[serde(default)]
+    modules: AgentModules,
+}
+
+/// Module selection declared in an agent manifest:
+///
+/// ```toml
+/// [modules]
+/// disable = ["no-exec"]
+/// ```
+#[derive(Serialize, Deserialize, Debug, Default, Clone)]
+struct AgentModules {
+    /// Module names the agent wants enabled. Built-in modules are compiled
+    /// into the binary; this list only selects them.
+    #[serde(default)]
+    enable: Vec<String>,
+    /// Modules explicitly disabled, even if enabled by default.
+    #[serde(default)]
+    disable: Vec<String>,
 }
 
 /// Package metadata for discovery, versioning, and compatibility.
@@ -3467,13 +3488,27 @@ fn run_builtin_agent(manifest: &AgentManifest, mut config: Config) -> Result<()>
         user_task: manifest.prompt.task.clone(),
     };
 
+    // Modules declared by the manifest. Unknown names fail the run loudly.
+    let registry = agent_loop::agent_modules::from_selection(
+        &manifest.modules.enable,
+        &manifest.modules.disable,
+    )
+    .map_err(|e| anyhow::anyhow!("agent manifest [modules]: {e}"))?;
+    if !registry.is_empty() {
+        println!(
+            "  {} {}",
+            console::style("Modules:").dim(),
+            console::style(registry.names().join(", ")).cyan()
+        );
+    }
+
     // Initialize persistent audit logger — every decision is recorded.
     let mut audit = init_audit_logger();
     let session_id = uuid::Uuid::new_v4();
 
     // Run the agent loop
     let rt = tokio::runtime::Runtime::new()?;
-    let result = rt.block_on(agent_loop::run_agent_loop(loop_config))?;
+    let result = rt.block_on(agent_loop::run_agent_loop_with(loop_config, registry))?;
 
     // Log every decision the agent made to the persistent audit trail
     for decision in &result.history {

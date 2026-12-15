@@ -47,6 +47,7 @@ dependencies = [
 name = "agent-loop"
 version = "0.1.0"
 dependencies = [
+ "agent-modules",
  "anyhow",
  "console",
  "fs-guard",
@@ -58,6 +59,13 @@ dependencies = [
  "shared-types",
  "tokio",
  "tracing",
+]
+
+[[package]]
+name = "agent-modules"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
 ]
 
 [[package]]

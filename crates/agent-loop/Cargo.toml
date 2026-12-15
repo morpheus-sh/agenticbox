@@ -17,3 +17,4 @@ fs-guard = { path = "../fs-guard" }
 network-control = { path = "../network-control" }
 policy-engine = { path = "../policy-engine" }
 shared-types = { path = "../shared-types" }
+agent-modules = { path = "../agent-modules" }
