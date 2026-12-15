@@ -36,7 +36,6 @@ impl SessionManager {
                 vertical TEXT,
                 created_at TEXT NOT NULL,
                 status TEXT NOT NULL DEFAULT 'Active',
-                trust_score INTEGER NOT NULL DEFAULT 0,
                 metadata TEXT
             )
             "#,
@@ -136,7 +135,7 @@ impl SessionManager {
         &self,
         name: &str,
     ) -> Result<Option<shared_types::AgentIdentity>> {
-        let row = sqlx::query_as::<_, IdentityRow>("SELECT id, name, display_name, vertical, created_at, status, trust_score FROM agent_identities WHERE name = ?")
+        let row = sqlx::query_as::<_, IdentityRow>("SELECT id, name, display_name, vertical, created_at, status FROM agent_identities WHERE name = ?")
             .bind(name)
             .fetch_optional(&self.db)
             .await?;
@@ -181,7 +180,6 @@ struct IdentityRow {
     vertical: Option<String>,
     created_at: String,
     status: String,
-    trust_score: i32,
 }
 
 impl From<IdentityRow> for shared_types::AgentIdentity {
@@ -201,7 +199,6 @@ impl From<IdentityRow> for shared_types::AgentIdentity {
                 "Revoked" => shared_types::IdentityStatus::Revoked,
                 _ => shared_types::IdentityStatus::Active,
             },
-            trust_score: row.trust_score,
         }
     }
 }

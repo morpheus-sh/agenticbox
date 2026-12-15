@@ -23,7 +23,6 @@ type IdentityRow = (
     Option<String>,
     String,
     String,
-    i32,
 );
 
 mod dashboard;
@@ -273,7 +272,7 @@ enum Commands {
     /// Manage agent identities.
     ///
     /// Every agent can have a persistent identity — a name, credentials,
-    /// trust score, and audit trail that survives across sessions.
+    /// and audit trail that survives across sessions.
     /// This is the foundation of the Identity pillar.
     ///
     /// Use `agenticbox identity create` to set up a new identity,
@@ -3787,10 +3786,10 @@ fn cmd_audit(
 ///
 /// Identity management is the foundation of the Identity pillar.
 /// Every agent can have a persistent identity — a name, credentials,
-/// trust score, and audit trail that survives across sessions.
+/// and audit trail that survives across sessions.
 ///
 /// Phase 1 implementation: local SQLite-backed identity store.
-/// Phase 2+ will add RBAC, trust score enforcement, and external vaults.
+/// Phase 2+ will add RBAC and external vaults.
 fn cmd_identity(cmd: IdentityCommands) -> Result<()> {
     match cmd {
         IdentityCommands::Create {
@@ -3807,7 +3806,6 @@ fn cmd_identity(cmd: IdentityCommands) -> Result<()> {
                 vertical: vertical.clone(),
                 created_at: now,
                 status: IdentityStatus::Active,
-                trust_score: 0,
             };
             // Persist to local SQLite database
             let db_path = dirs::data_dir()
@@ -3824,8 +3822,8 @@ fn cmd_identity(cmd: IdentityCommands) -> Result<()> {
                     .await
                     .map_err(|e| anyhow::anyhow!("Failed to connect to database: {}", e))?;
                 sqlx::query(
-                    r#"INSERT INTO agent_identities (id, name, display_name, vertical, created_at, status, trust_score, metadata)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?)"#
+                    r#"INSERT INTO agent_identities (id, name, display_name, vertical, created_at, status, metadata)
+                    VALUES (?, ?, ?, ?, ?, ?, ?)"#
                 )
                 .bind(identity.id.to_string())
                 .bind(&identity.name)
@@ -3833,7 +3831,6 @@ fn cmd_identity(cmd: IdentityCommands) -> Result<()> {
                 .bind(&identity.vertical)
                 .bind(identity.created_at.to_rfc3339())
                 .bind("Active")
-                .bind(identity.trust_score)
                 .bind(None::<String>)
                 .execute(&pool)
                 .await
@@ -3850,11 +3847,6 @@ fn cmd_identity(cmd: IdentityCommands) -> Result<()> {
                 "  {} status: {}",
                 console::style("→").dim(),
                 console::style("Active").green()
-            );
-            println!(
-                "  {} trust score: {}",
-                console::style("→").dim(),
-                console::style("0").cyan()
             );
             if let Some(ref v) = identity.vertical {
                 println!(
@@ -3892,7 +3884,7 @@ fn cmd_identity(cmd: IdentityCommands) -> Result<()> {
                     .await
                     .map_err(|e| anyhow::anyhow!("Failed to connect to database: {}", e))?;
                 let rows: Vec<IdentityRow> = sqlx::query_as(
-                    "SELECT id, name, display_name, vertical, created_at, status, trust_score FROM agent_identities ORDER BY created_at DESC"
+                    "SELECT id, name, display_name, vertical, created_at, status FROM agent_identities ORDER BY created_at DESC"
                 )
                 .fetch_all(&pool)
                 .await
@@ -3902,19 +3894,16 @@ fn cmd_identity(cmd: IdentityCommands) -> Result<()> {
             if json {
                 let identities: Vec<serde_json::Value> = identities
                     .into_iter()
-                    .map(
-                        |(id, name, display_name, vertical, created_at, status, trust_score)| {
-                            serde_json::json!({
-                                "id": id,
-                                "name": name,
-                                "display_name": display_name,
-                                "vertical": vertical,
-                                "created_at": created_at,
-                                "status": status,
-                                "trust_score": trust_score,
-                            })
-                        },
-                    )
+                    .map(|(id, name, display_name, vertical, created_at, status)| {
+                        serde_json::json!({
+                            "id": id,
+                            "name": name,
+                            "display_name": display_name,
+                            "vertical": vertical,
+                            "created_at": created_at,
+                            "status": status,
+                        })
+                    })
                     .collect();
                 println!("{}", serde_json::to_string_pretty(&identities)?);
             } else {
@@ -3935,9 +3924,7 @@ fn cmd_identity(cmd: IdentityCommands) -> Result<()> {
                     "{}",
                     console::style("──────────────────────────────────────────────────────────────────────────").dim()
                 );
-                for (id, name, display_name, vertical, _created_at, status, trust_score) in
-                    &identities
-                {
+                for (id, name, display_name, vertical, _created_at, status) in &identities {
                     let status_style = match status.as_str() {
                         "Active" => console::style(status).green(),
                         "Monitored" => console::style(status).yellow(),
@@ -3946,13 +3933,12 @@ fn cmd_identity(cmd: IdentityCommands) -> Result<()> {
                         _ => console::style(status).dim(),
                     };
                     println!(
-                        "{} {} {} {}",
+                        "{} {} {}",
                         console::style(id[..8].to_string()).dim(),
                         console::style(display_name.as_deref().unwrap_or(name))
                             .cyan()
                             .bold(),
                         status_style,
-                        console::style(format!("score: {}", trust_score)).dim()
                     );
                     if let Some(ref v) = vertical {
                         println!(
@@ -3977,7 +3963,7 @@ fn cmd_identity(cmd: IdentityCommands) -> Result<()> {
                     .await
                     .map_err(|e| anyhow::anyhow!("Failed to connect to database: {}", e))?;
                 let row: Option<IdentityRow> = sqlx::query_as(
-                    "SELECT id, name, display_name, vertical, created_at, status, trust_score FROM agent_identities WHERE name = ?"
+                    "SELECT id, name, display_name, vertical, created_at, status FROM agent_identities WHERE name = ?"
                 )
                 .bind(&name)
                 .fetch_optional(&pool)
@@ -3986,7 +3972,7 @@ fn cmd_identity(cmd: IdentityCommands) -> Result<()> {
                 Ok::<_, anyhow::Error>(row)
             })?;
             match result {
-                Some((id, name, display_name, vertical, created_at, status, trust_score)) => {
+                Some((id, name, display_name, vertical, created_at, status)) => {
                     let status_style = match status.as_str() {
                         "Active" => console::style(&status).green().bold(),
                         "Monitored" => console::style(&status).yellow().bold(),
@@ -4016,11 +4002,6 @@ fn cmd_identity(cmd: IdentityCommands) -> Result<()> {
                         );
                     }
                     println!("  {} {}", console::style("Status:").dim(), status_style);
-                    println!(
-                        "  {} {}",
-                        console::style("Trust Score:").dim(),
-                        console::style(trust_score).cyan()
-                    );
                     if let Some(ref v) = vertical {
                         println!(
                             "  {} {}",
