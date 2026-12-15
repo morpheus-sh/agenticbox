@@ -1,0 +1,2 @@
+# Shell scripts must stay LF on every platform: bash rejects CRLF lines.
+*.sh text eol=lf
