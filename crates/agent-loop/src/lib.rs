@@ -8,6 +8,8 @@ use shared_types::{FsPermission, NetworkPolicy, PermissionSet};
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+pub use agent_modules::{self, Module, ModuleRegistry, ToolEvent};
+
 // ─── Public types ─────────────────────────────────────────────
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -322,6 +324,18 @@ fn execute_exec(command: &str, engine: &PolicyEngine) -> (bool, String, String) 
 // ─── The agent loop ───────────────────────────────────────────
 
 pub async fn run_agent_loop(config: AgentLoopConfig) -> Result<AgentLoopResult> {
+    run_agent_loop_with(config, ModuleRegistry::new()).await
+}
+
+/// Run the loop with a set of registered modules.
+///
+/// Module hooks run on every tool call: `before_tool` can block a call
+/// (additive deny), `after_tool` observes the outcome. Guards still run
+/// afterwards, so modules can never grant a permission the guards deny.
+pub async fn run_agent_loop_with(
+    config: AgentLoopConfig,
+    modules: ModuleRegistry,
+) -> Result<AgentLoopResult> {
     let client = reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(60))
         .build()?;
@@ -442,26 +456,41 @@ pub async fn run_agent_loop(config: AgentLoopConfig) -> Result<AgentLoopResult> 
             let tool_name = &tc.function.name;
             let args_str = serde_json::to_string(&args).unwrap_or_default();
 
-            let (is_allowed, reason, _output) = match tool_name.as_str() {
-                "read_file" => {
-                    let path = args.get("path").and_then(|v| v.as_str()).unwrap_or("");
-                    execute_read_file(path, &fs_guard)
+            // Modules may veto a call before it reaches the guards. They
+            // cannot grant: the guard arm below still runs for every call.
+            let module_block = modules.before_tool(&ToolEvent {
+                iteration: _iteration,
+                tool: tool_name.as_str(),
+                args: &args,
+                allowed: true,
+                reason: "",
+                agent_message: assistant_msg.content.as_deref(),
+            });
+
+            let (is_allowed, reason, _output) = if let Some(reason) = module_block {
+                (false, format!("module: {reason}"), String::new())
+            } else {
+                match tool_name.as_str() {
+                    "read_file" => {
+                        let path = args.get("path").and_then(|v| v.as_str()).unwrap_or("");
+                        execute_read_file(path, &fs_guard)
+                    }
+                    "write_file" => {
+                        let path = args.get("path").and_then(|v| v.as_str()).unwrap_or("");
+                        let content = args.get("content").and_then(|v| v.as_str()).unwrap_or("");
+                        execute_write_file(path, content, &fs_guard)
+                    }
+                    "http_request" => {
+                        let url = args.get("url").and_then(|v| v.as_str()).unwrap_or("");
+                        let method = args.get("method").and_then(|v| v.as_str()).unwrap_or("GET");
+                        execute_http_request(url, method, &net_guard)
+                    }
+                    "exec" => {
+                        let command = args.get("command").and_then(|v| v.as_str()).unwrap_or("");
+                        execute_exec(command, &policy_engine)
+                    }
+                    _ => (false, format!("unknown tool: {tool_name}"), String::new()),
                 }
-                "write_file" => {
-                    let path = args.get("path").and_then(|v| v.as_str()).unwrap_or("");
-                    let content = args.get("content").and_then(|v| v.as_str()).unwrap_or("");
-                    execute_write_file(path, content, &fs_guard)
-                }
-                "http_request" => {
-                    let url = args.get("url").and_then(|v| v.as_str()).unwrap_or("");
-                    let method = args.get("method").and_then(|v| v.as_str()).unwrap_or("GET");
-                    execute_http_request(url, method, &net_guard)
-                }
-                "exec" => {
-                    let command = args.get("command").and_then(|v| v.as_str()).unwrap_or("");
-                    execute_exec(command, &policy_engine)
-                }
-                _ => (false, format!("unknown tool: {tool_name}"), String::new()),
             };
 
             let target = extract_target(tool_name, &args);
@@ -505,6 +534,15 @@ pub async fn run_agent_loop(config: AgentLoopConfig) -> Result<AgentLoopResult> 
                 allowed: is_allowed,
                 reason: reason.clone(),
                 agent_message: assistant_msg.content.clone(),
+            });
+
+            modules.after_tool(&ToolEvent {
+                iteration: _iteration,
+                tool: tool_name.as_str(),
+                args: &args,
+                allowed: is_allowed,
+                reason: &reason,
+                agent_message: assistant_msg.content.as_deref(),
             });
 
             // Feed result back to LLM
