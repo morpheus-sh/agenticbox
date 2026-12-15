@@ -17,7 +17,7 @@ set -u
 TIMEOUT="${1:-900}"
 CACHE_DIR="${KANI_LOG_DIR:-${TMPDIR:-/tmp}/kani-policy-kernel}"
 mkdir -p "$CACHE_DIR"
-cd "$(dirname "$0")/.." || exit 1
+cd "$(git rev-parse --show-toplevel)" || exit 1
 
 HARNESSES=(
   proof_fs_allow_is_monotone
