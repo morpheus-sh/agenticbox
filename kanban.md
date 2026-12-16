@@ -45,7 +45,7 @@ AgenticBox gives AI agents real power — terminal, filesystem, browser, network
 - [x] `crates/policy-engine/tests/kernel_equivalence.rs`: frozen `legacy_evaluate` oracle, >10,000-case matrix, `checked > 10_000` and skew assertions pass (invariant 7)
 - [x] `scripts/kani.sh` (9 harnesses, `--unwind 10`, 8-byte ASCII bound) verifies under WSL
 - [x] CI clippy list includes `policy-kernel`; fmt/clippy/tests green
-**Refs:** branch `feat/policy-kernel` tip `284a725` (still in the object store — branch can be recreated from that hash; 3 commits: `8d87fd5`, `2166861`, `284a725`; 13 files +1600/−97). Next verification route after Kani: Verus on `decide` + `host_matches` (closes the bounded-length gap); anneal needs Nix + bubblewrap in WSL.
+**Refs:** branch `feat/policy-kernel` tip `284a725` (still in the object store — branch can be recreated from that hash; 3 commits: `8d87fd5`, `2166861`, `284a725`; 13 files +1600/−97). Next verification route after Kani: Verus on `decide` + `host_matches` (closes the bounded-length gap); anneal needs Nix + bubblewrap in WSL. Verus route declined — ADR-0001 in `docs/archive/`, skeleton parked in `docs/archive/verus_kernel.rs.txt`.
 **Lang:** Rust (crate) + Kani script.
 
 ### AB-2 (P1) — audit-trail hardening

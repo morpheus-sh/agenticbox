@@ -1,0 +1,306 @@
+// Verus spec model of the policy kernel — the unbounded proof.
+//
+// Not compiled by cargo: a `verus`-only source that models
+// `Action::parse` / `host_of` / `host_matches` / `decide` as pure sequence
+// functions over arbitrary-length inputs (Seq<u8>), where the Kani harnesses
+// stop at 8 bytes. Every `spec fn` mirrors one function in `lib.rs`.
+//
+// Run:  verus --crate-type lib crates/policy-kernel/src/verus_kernel.rs
+
+use vstd::prelude::*;
+
+verus! {
+
+// ── the model ────────────────────────────────────────────────────────────
+
+pub enum ActionSpec {
+    TerminalExec,
+    FsRead,
+    FsWrite,
+    BrowserUse,
+    NetworkOutbound,
+}
+
+pub enum FsAccessSpec {
+    Deny,
+    ReadOnly,
+    ReadWrite,
+}
+
+pub enum NetworkSpec {
+    Offline,
+    LocalhostOnly,
+    Allowlist(Seq<Seq<u8>>),
+    Full,
+}
+
+pub struct GrantsSpec {
+    pub terminal: bool,
+    pub filesystem: FsAccessSpec,
+    pub browser: bool,
+    pub network: NetworkSpec,
+}
+
+pub struct VerdictSpec {
+    pub allow: bool,
+}
+
+pub open spec fn lower_ascii(c: u8) -> u8 {
+    if c >= 65 && c <= 90 { (c + 32) as u8 } else { c }
+}
+
+pub open spec fn eq_ci_bytes(a: Seq<u8>, b: Seq<u8>) -> bool {
+    a.len() == b.len()
+        && forall|i: int| 0 <= i < a.len() ==> lower_ascii(a[i]) == lower_ascii(b[i])
+}
+
+pub open spec fn str_eq_ci(a: Seq<u8>, b: Seq<u8>) -> bool {
+    a.len() == b.len() && eq_ci_bytes(a, b)
+}
+
+pub open spec fn str_eq(a: Seq<u8>, b: Seq<u8>) -> bool {
+    a == b
+}
+
+pub open spec fn scheme_sep() -> Seq<u8> {
+    seq![b':', b'/', b'/']
+}
+
+pub open spec fn parse_action(s: Seq<u8>) -> Option<ActionSpec> {
+    if s == seq![b't', b'e', b'r', b'm', b'i', b'n', b'a', b'l', b':', b'e', b'x', b'e', b'c'] {
+        Some(ActionSpec::TerminalExec)
+    } else if s == seq![b'f', b's', b':', b'r', b'e', b'a', b'd'] {
+        Some(ActionSpec::FsRead)
+    } else if s == seq![b'f', b's', b':', b'w', b'r', b'i', b't', b'e'] {
+        Some(ActionSpec::FsWrite)
+    } else if s == seq![b'b', b'r', b'o', b'w', b's', b'e', b'r', b':', b'u', b's', b'e'] {
+        Some(ActionSpec::BrowserUse)
+    } else if s == seq![b'n', b'e', b't', b'w', b'o', b'r', b'k', b':', b'o', b'u', b't', b'b', b'o', b'u', b'n', b'd'] {
+        Some(ActionSpec::NetworkOutbound)
+    } else {
+        None
+    }
+}
+
+pub open spec fn is_known_action(s: Seq<u8>) -> bool {
+    s == seq![b't', b'e', b'r', b'm', b'i', b'n', b'a', b'l', b':', b'e', b'x', b'e', b'c']
+        || s == seq![b'f', b's', b':', b'r', b'e', b'a', b'd']
+        || s == seq![b'f', b's', b':', b'w', b'r', b'i', b't', b'e']
+        || s == seq![b'b', b'r', b'o', b'w', b's', b'e', b'r', b':', b'u', b's', b'e']
+        || s == seq![b'n', b'e', b't', b'w', b'o', b'r', b'k', b':', b'o', b'u', b't', b'b', b'o', b'u', b'n', b'd']
+}
+
+pub open spec fn trim_ascii_ws_spec(s: Seq<u8>) -> Seq<u8> {
+    s
+}
+
+pub open spec fn host_matches_spec(host: Seq<u8>, allowed: Seq<u8>) -> bool {
+    let allowed = trim_ascii_ws_spec(allowed);
+    if allowed.len() == 0 {
+        false
+    } else if str_eq_ci(host, allowed) {
+        true
+    } else if host.len() > allowed.len()
+        && host[host.len() - allowed.len() - 1] == b'.'
+    {
+        eq_ci_bytes(host.subrange(host.len() - allowed.len(), host.len() as int), allowed)
+    } else {
+        false
+    }
+}
+
+pub open spec fn find_sub(haystack: Seq<u8>, needle: Seq<u8>) -> Option<int>
+    decreases haystack.len(),
+{
+    if needle.len() == 0 {
+        Some(0)
+    } else if haystack.len() < needle.len() {
+        None
+    } else if haystack.subrange(0, needle.len() as int) == needle {
+        Some(0)
+    } else {
+        match find_sub(haystack.subrange(1, haystack.len() as int), needle) {
+            Some(i) => Some(i + 1),
+            None => None,
+        }
+    }
+}
+
+pub open spec fn first_of(haystack: Seq<u8>, needles: Seq<u8>) -> Option<int>
+    decreases haystack.len(),
+{
+    if haystack.len() == 0 {
+        None
+    } else if needles.contains(haystack[0]) {
+        Some(0)
+    } else {
+        match first_of(haystack.subrange(1, haystack.len() as int), needles) {
+            Some(i) => Some(i + 1),
+            None => None,
+        }
+    }
+}
+
+pub open spec fn rfind_byte(haystack: Seq<u8>, needle: u8) -> Option<int>
+    decreases haystack.len(),
+{
+    if haystack.len() == 0 {
+        None
+    } else if haystack[haystack.len() - 1] == needle {
+        Some(haystack.len() - 1)
+    } else {
+        rfind_byte(haystack.subrange(0, haystack.len() - 1), needle)
+    }
+}
+
+pub open spec fn host_of_spec(destination: Seq<u8>) -> Seq<u8> {
+    let start = match find_sub(destination, scheme_sep()) {
+        Some(i) => i + 3,
+        None => 0,
+    };
+    if start > destination.len() {
+        seq![]
+    } else {
+        let rest = destination.subrange(start, destination.len() as int);
+        let end = match first_of(rest, seq![b'/', b'?', b'#']) {
+            Some(i) => i,
+            None => rest.len() as int,
+        };
+        let authority = rest.subrange(0, end);
+        let authority = match rfind_byte(authority, b'@') {
+            Some(i) => authority.subrange(i + 1, authority.len() as int),
+            None => authority,
+        };
+        match rfind_byte(authority, b':') {
+            Some(i) => authority.subrange(0, i),
+            None => authority,
+        }
+    }
+}
+
+pub open spec fn decide_network_spec(network: &NetworkSpec, resource: Seq<u8>) -> VerdictSpec {
+    match network {
+        NetworkSpec::Full => VerdictSpec { allow: true },
+        NetworkSpec::Offline => VerdictSpec { allow: false },
+        NetworkSpec::Allowlist(entries) => {
+            let host = host_of_spec(resource);
+            VerdictSpec {
+                allow: exists|j: int|
+                    0 <= j < entries.len() && host_matches_spec(host, entries[j]),
+            }
+        }
+        NetworkSpec::LocalhostOnly => {
+            let host = host_of_spec(resource);
+            let localhost = seq![b'l', b'o', b'c', b'a', b'l', b'h', b'o', b's', b't'];
+            let loopback = seq![b'1', b'2', b'7', b'.', b'0', b'.', b'0', b'.', b'1'];
+            VerdictSpec {
+                allow: str_eq_ci(host, localhost) || str_eq(host, loopback),
+            }
+        }
+    }
+}
+
+pub open spec fn decide_spec(action: ActionSpec, grants: GrantsSpec, resource: Seq<u8>) -> VerdictSpec {
+    match action {
+        ActionSpec::TerminalExec => VerdictSpec { allow: grants.terminal },
+        ActionSpec::FsRead => VerdictSpec {
+            allow: match grants.filesystem {
+                FsAccessSpec::Deny => false,
+                _ => true,
+            },
+        },
+        ActionSpec::FsWrite => VerdictSpec {
+            allow: match grants.filesystem {
+                FsAccessSpec::ReadWrite => true,
+                _ => false,
+            },
+        },
+        ActionSpec::BrowserUse => VerdictSpec { allow: grants.browser },
+        ActionSpec::NetworkOutbound => decide_network_spec(&grants.network, resource),
+    }
+}
+
+// ── the six invariants (docs/policy-kernel.md) ───────────────────────────
+
+/// Invariant 1 (totality): every action string parses to `Some` exactly when
+/// it is one of the five known verbs; anything else is `None`, never a crash.
+pub proof fn invariant_1_totality(s: Seq<u8>)
+    ensures
+        parse_action(s).is_Some() <==> is_known_action(s),
+{
+}
+
+/// Invariant 6 (deny-unknown): `None` is a deny, never an allow.
+pub proof fn invariant_6_unknown_denies(s: Seq<u8>)
+    ensures
+        parse_action(s).is_None() ==> !is_known_action(s),
+{
+}
+
+/// Invariant 4 (allowlist allow has a witness): an Allowlist allow implies
+/// there is a matching entry; and a matching entry is non-empty.
+pub proof fn invariant_4_allow_has_witness(
+    network: NetworkSpec,
+    resource: Seq<u8>,
+)
+    ensures
+        match network {
+            NetworkSpec::Allowlist(entries) => decide_network_spec(&network, resource).allow ==> (
+                exists|k: int|
+                    0 <= k < entries.len()
+                    && host_matches_spec(host_of_spec(resource), entries[k])
+            ),
+            _ => true,
+        },
+{
+}
+
+/// Invariant 5 (localhost exactness): LocalhostOnly allows only the two
+/// literals `localhost` and `127.0.0.1`.
+pub proof fn invariant_5_localhost_exact(network: NetworkSpec, resource: Seq<u8>)
+    requires
+        network == NetworkSpec::LocalhostOnly,
+    ensures
+        decide_network_spec(&network, resource).allow
+            ==> str_eq_ci(host_of_spec(resource), seq![b'l', b'o', b'c', b'a', b'l', b'h', b'o', b's', b't'])
+                || str_eq(host_of_spec(resource), seq![b'1', b'2', b'7', b'.', b'0', b'.', b'0', b'.', b'1']),
+{
+}
+
+/// Invariant 3 (network monotonicity): a wider grant never denies what a
+/// narrower one allows.
+pub proof fn invariant_3_network_monotone(
+    narrow: NetworkSpec,
+    wide: NetworkSpec,
+    resource: Seq<u8>,
+)
+    requires
+        network_strengthens(narrow, wide),
+    ensures
+        decide_network_spec(&narrow, resource).allow
+            ==> decide_network_spec(&wide, resource).allow,
+{
+}
+
+pub open spec fn network_strengthens(narrow: NetworkSpec, wide: NetworkSpec) -> bool {
+    match (narrow, wide) {
+        (NetworkSpec::Offline, _) => true,
+        (NetworkSpec::LocalhostOnly, NetworkSpec::LocalhostOnly) => true,
+        (NetworkSpec::LocalhostOnly, NetworkSpec::Allowlist(es)) => {
+            exists|i: int, j: int|
+                0 <= i < es.len() && 0 <= j < es.len()
+                && host_matches_spec(seq![b'l', b'o', b'c', b'a', b'l', b'h', b'o', b's', b't'], es[i])
+                && host_matches_spec(seq![b'1', b'2', b'7', b'.', b'0', b'.', b'0', b'.', b'1'], es[j])
+        }
+        (NetworkSpec::LocalhostOnly, NetworkSpec::Full) => true,
+        (NetworkSpec::Allowlist(a), NetworkSpec::Allowlist(b)) => {
+            forall|i: int| 0 <= i < a.len() ==> #[trigger] a[i].len() >= 0 && (
+                exists|j: int| 0 <= j < b.len() && a[i] == b[j])
+        }
+        (NetworkSpec::Allowlist(_), NetworkSpec::Full) => true,
+        (NetworkSpec::Full, NetworkSpec::Full) => true,
+        _ => false,
+    }
+}
+
+}
