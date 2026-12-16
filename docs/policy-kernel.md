@@ -196,7 +196,9 @@ still needs provisioning first.
 
 - **Verus** — annotate `decide` with `requires`/`ensures` for invariants 2–6 and
   `decreases` for the loops in `host_of`/`host_matches`. Highest confidence,
-  needs the Verus toolchain.
+  needs the Verus toolchain. **Declined 2026-12-16** — see
+  `docs/archive/0001-decline-verus-kernel-proof.md`; the parked skeleton is in
+  `docs/archive/verus_kernel.rs.txt`.
 - **Creusot / Aeneas + Charon** — translate to Why3 / Lean and prove there. This
   is the route that produces a machine-checkable artefact in Lean, which is the
   language the rest of the analysis used.
