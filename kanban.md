@@ -91,6 +91,14 @@ AgenticBox gives AI agents real power — terminal, filesystem, browser, network
 - [ ] Pentest doc reflects the merged tree (`441404f`)
 **Lang:** Rust / docs.
 
+### AB-8 (P3) — workhorse lane upkeep: RTX engine 0.8.0, Strix MTP path, model cleanup
+**What:** RTX slot upgraded `basalt` 0.7.3 → **0.8.0** (release zip sha256 `2fdcc6b2…26bd` verified: packs in parts, `--gpu-plan` dry-run, static CUDA runtime; NVFP4 packs still load). Smoke on the abliterated NVFP4 pack at :8081 — 19.6 s load, 11.9 GiB cuda0, ctx 131072, MTP accepted 9/15, 56.7 t/s; `--gpu-plan` run too. Strix lane (qwen4-abl-strix + MTP head moved from the stock dir) relaunched on 0.42.0 and verified (load 8.3 s, 31,496 MiB, :8080, 101 t/s on a short probe returns content after reasoning). Deleted `qwen4-gsq-abl` (~75 GB), `lmstudio-keep`, `qualbench`; notes archived in `tools/dl/abliterated-eval-pack-20261217.tar.gz`. `qwen4-q4kxl` kept as refusal control. `WORKHORSES.md` updated from `WORKHORSES.2026-12-07.bak.md` backup.
+**Done when:**
+- [x] RTX lane serves on 0.8.0 (smoke green)
+- [x] Strix lane back on :8080 with the moved MTP path
+- [x] WORKHORSES.md reflects engine 0.8.0, MTP path, removals
+**Lang:** Docs + ops.
+
 ---
 
 ## 🟡 NEXT (product)
