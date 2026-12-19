@@ -99,6 +99,15 @@ AgenticBox gives AI agents real power — terminal, filesystem, browser, network
 - [x] WORKHORSES.md reflects engine 0.8.0, MTP path, removals
 **Lang:** Docs + ops.
 
+### AB-9 (P1) — hard-tier quality bake-off: Muse-Glimmer-1.5 (RTX) vs both workhorses
+**What:** User asked for harder tests once the Muse debug is done, to see how the RTX Muse lane differs in *quality* from the current workhorses (Strix Qwen4-35B-A3B gufo :8080, RTX basalt lane :8081). Use the hard tier in `C:\Users\n\tools\patchbench\agbench2.py` (`fsx`, `netwild`, `loopv6`; import agbench, same harness) — NOT the easy tier. Muse got the only real fix: `-fa on` + `reasoning_effort=low` via `AGB_EFFORT` (template ignores `enable_thinking`/`reasoning_budget`; unset => xhigh `to=self` reasoning never ends). Baseline on the abliterated Qwen4 Q4_K_XL: fsx 6/6, loopv6 7/8 (miss `ng_accepts_ipv6_loopback_bracketed`), netwild 8/8.
+**Done when:**
+- [ ] Muse hard tier run: `AGB_EFFORT=low python agbench2.py {fsx,netwild,loopv6} 8084 m muse_hard <out.json>` — only model loaded on the RTX (stop Noema :8082 if needed)
+- [ ] RTX basalt lane :8081 (abliterated NVFP4) rerun on the same three tasks, same snapshot/HEAD
+- [ ] Strix lane :8080 rerun (same tasks, same snapshot) for a like-for-like row
+- [ ] Comparison table in WORKHORSES.md: pass/fail per task + failed test names + tokens/wall/tps; verdict on whether Muse is a workhorse candidate or stays a side lane
+**Lang:** Ops + bench.
+
 ---
 
 ## 🟡 NEXT (product)
