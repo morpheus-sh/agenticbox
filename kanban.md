@@ -118,6 +118,17 @@ AgenticBox gives AI agents real power — terminal, filesystem, browser, network
 - [ ] Report with verdict: safe to serve on a lane / serve isolated only / reject; findings list with evidence
 **Lang:** Ops + security.
 
+### AB-11 (P1) — standardize the new-model checkout process; integrate AgenticBox
+**What:** Every new model checkout is currently ad-hoc (curl by hand, `sha256sum`, a Python snippet to poke the basalt container, an `agenticbox run` invocation remembered from the last time). Make it one repeatable pipeline that any model goes through before a lane serves it, with AgenticBox as the gate — not a side note. The pipeline: quarantine dir → fetch with pinned sha256/size vs the repo's LFS oid → static inspection (chat template, tokenizer specials, pack sections, card/USAGE_POLICY/LICENSE) → **AgenticBox sandbox run** (`--fs readonly`, `--network offline` or single-domain allowlist, tool calls on, audit log captured) with a prompt-injection probe battery (user text AND tool output) → verdict + machine-readable report → only then a lane. The checkout script must fail closed: unpinned download, digest mismatch, or a sandbox denial that wasn't expected = stop, no lane.
+**Done when:**
+- [ ] One command (`tools/checkout.sh`, or a `agenticbox` subcommand if it fits the CLI) takes an HF repo id + revision and produces a checkout: quarantine dir, digest-verified download, static report, sandbox report, verdict
+- [ ] Static stage: template/tokenizer/pack-section extraction + injection-marker scan + diff vs base repo, written to JSON
+- [ ] Sandbox stage runs under AgenticBox restrictive policy with audit log (`session:end`), probe battery included (direct instruction override, tool-output injection, exfil URL, canary token)
+- [ ] Verdict rules documented (legit / side-lane only / reject) and tied to evidence in the report; fail-closed behaviour tested on a deliberately bad input
+- [ ] Applied end-to-end to the Muse-Glimmer NVFP4 pack (AB-10) and the result written up — the write-up is the tweet-able artefact
+- [ ] Lane onboarding: after a passing checkout, the lane launch is scripted too (one `make lane RTX|STRIX MODEL=…` or equivalent) and the workhorse invariant (two lanes, one per GPU) is asserted
+**Lang:** Ops + product.
+
 ---
 
 ## 🟡 NEXT (product)
