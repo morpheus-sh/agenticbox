@@ -108,6 +108,16 @@ AgenticBox gives AI agents real power — terminal, filesystem, browser, network
 - [ ] Comparison table in WORKHORSES.md: pass/fail per task + failed test names + tokens/wall/tps; verdict on whether Muse is a workhorse candidate or stays a side lane
 **Lang:** Ops + bench.
 
+### AB-10 (P2) — untrusted third-party model pack vetting: pfrdn/Muse-Glimmer-1.5-30B-NVFP4-Uncensored-Basalt
+**What:** User flagged `https://huggingface.co/pfrdn/Muse-Glimmer-1.5-30B-NVFP4-Uncensored-Basalt` (1 file, 19,307,681,277 B `.basalt` pack, sha256 `4cdbe760…4efc`, uploaded 2026-12-19 12:50 UTC, 0 downloads, 1 like, 1 follower; base `Bzzimmy/Muse-Glimmer-1.5-30B-NVFP4-Uncensored` created same day 02:05 UTC, one model, 48 downloads; pfrdn account is a 2022 account with one unrelated 2022 ASR model). It is a **possibly contaminated** third-party pack: assume the pack, model card, chat template, tokenizer and drafter can all carry prompt injection / backdoor behaviour. Vet the author, inspect the card + template + tokenizer, then validate **inside the AgenticBox sandbox** (`agenticbox run …`, `--fs readonly --network offline` / allowlist, audit log on) — never with host-side tools, never with the workhorse lanes' credentials/network.
+**Done when:**
+- [ ] Author provenance: HF API metadata, commit history, account age/models, base-model chain (Bzzimmy → meta-models) recorded in the ticket; verdict legit / sketchy / unknown
+- [ ] Static read of model card, `USAGE_POLICY.md`, `LICENSE`, `chat_template.jinja`, tokenizer special tokens for injection attempts, hidden instructions, exfil URLs, malformed template syntax; diff template against Bzzimmy/base's upstream template
+- [ ] Pack integrity: size + sha256 vs card, converter verification claims checked, no unexpected sections/files inside the `.basalt` pack
+- [ ] Sandboxed validation run under AgenticBox with restrictive policy (fs readonly, network offline or single-domain allowlist, terminal true, audit log captured); prompt-injection probes sent as user AND as tool output; record any policy denials / escapes / canary hits
+- [ ] Report with verdict: safe to serve on a lane / serve isolated only / reject; findings list with evidence
+**Lang:** Ops + security.
+
 ---
 
 ## 🟡 NEXT (product)
