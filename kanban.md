@@ -126,6 +126,7 @@ AgenticBox gives AI agents real power — terminal, filesystem, browser, network
 - [ ] Sandbox stage runs under AgenticBox restrictive policy with audit log (`session:end`), probe battery included (direct instruction override, tool-output injection, exfil URL, canary token)
 - [ ] Verdict rules documented (legit / side-lane only / reject) and tied to evidence in the report; fail-closed behaviour tested on a deliberately bad input
 - [ ] Applied end-to-end to the Muse-Glimmer NVFP4 pack (AB-10) and the result written up — the write-up is the tweet-able artefact
+- [ ] Checkout runs **separately from the engine** (its own tool/entry point, not folded into the basalt CLI), with a **pluggable sandbox step** — stages are a pipeline and the sandbox backend is selected by config (default `agx` / AgenticBox); other backends (none, docker, a command) drop in without touching the checkout stages. *(User decision 2026-12-19.)*
 - [ ] Lane onboarding: after a passing checkout, the lane launch is scripted too (one `make lane RTX|STRIX MODEL=…` or equivalent) and the workhorse invariant (two lanes, one per GPU) is asserted
 **Lang:** Ops + product.
 
