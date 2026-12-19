@@ -130,6 +130,12 @@ AgenticBox gives AI agents real power — terminal, filesystem, browser, network
 - [ ] Lane onboarding: after a passing checkout, the lane launch is scripted too (one `make lane RTX|STRIX MODEL=…` or equivalent) and the workhorse invariant (two lanes, one per GPU) is asserted
 **Lang:** Ops + product.
 
+### AB-12 (P2) — untrusted NVFP4 vetting + RTX run: JoaoZaokk/Nemotron-Cascade-3-30B-NVFP4-Cassandra
+**What:** User asked to add an item to scan, basaltify, abliterate and agbench `https://huggingface.co/JoaoZaokk/Nemotron-Cascade-3-30B-NVFP4-Cassandra` on the RTX lane. It is a third-party NVFP4 upload — treat it as **possibly contaminated** and run it through the AB-11 checkout pipeline first (quarantine, provenance + card/template/tokenizer scan, AgenticBox sandbox validation). Only after it clears: convert/basaltify the NVFP4 weights into a `.basalt` pack, abliterate (same recipe as the Qwen4 abliterated pack, keep the abliteration script/artifacts), then benchmark on the RTX lane (:8081 basalt) with agbench (easy + hard tiers, same tasks as AB-9 for comparability) and a perf pass (load, ctx, prefill/decode t/s). One model resident on the RTX at a time — the Strix lane (:8080) stays untouched; nothing lands on a workhorse lane without the checkout verdict.
+**Done when:** provenance verdict + static scan recorded (card, template, tokenizer, safetensors metadata) and sandbox run inside AgenticBox with the probe battery; pack converted to `.basalt` (size/sha256 recorded, `--gpu-plan` fits RTX 5060 Ti 16 GB); abliterated variant built with before/after refusal check; agbench easy + hard tier rows (pass/fail, failed test names, tokens/wall/tps) and perf numbers recorded next to the workhorses; verdict written (workhorse / side lane / discard).
+**Refs:** `https://huggingface.co/JoaoZaokk/Nemotron-Cascade-3-30B-NVFP4-Cassandra` — not downloaded or inspected yet; RTX lane at `C:/Users/n/basalt/run_abl.sh` (:8081, basalt 0.8.0); agbench at `C:/Users/n/tools/patchbench/agbench2.py`.
+**Lang:** Ops + security + bench.
+
 ---
 
 ## 🟡 NEXT (product)
