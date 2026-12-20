@@ -108,6 +108,17 @@ AgenticBox gives AI agents real power — terminal, filesystem, browser, network
 - [ ] Comparison table in WORKHORSES.md: pass/fail per task + failed test names + tokens/wall/tps; verdict on whether Muse is a workhorse candidate or stays a side lane
 **Lang:** Ops + bench.
 
+### AB-13 (P1) — harden the sandbox boundary so untrusted models can be safe inside agbx
+**What:** Audit of `crates/sandbox-core/src/lib.rs:408-443` and `apps/cli/src/main.rs:2456-2500` found the container spec applies only mount + `network_mode` + optional mem/cpu; everything else is Docker default. Since AgenticBox's story is "untrusted thing runs in the box", the box has to be a real boundary, not a mount flag. User asked for ideas to make the low much lower — these are the concrete deltas, in priority order.
+**Done when:**
+- [ ] `HostConfig` hardened in `SandboxManager::create`: `cap_drop: ["ALL"]`, `security_opt: ["no-new-privileges:true"]`, seccomp default profile explicitly set, `pids_limit`, `readonly_rootfs: true` with a tmpfs scratch, `user` non-root (uid 1000), `memory`/`nano_cpus` defaults filled in (e.g. 2 GiB / 2 cores) instead of `None`
+- [ ] Network policy actually wired: `network offline|allowlist` creates a `none`/filtered network or an egress-blocking sidecar with only the allowlisted domains, not `bridge` for both; test that a container under `--network allowlist --domains github.com` cannot reach `example.com` or the LAN
+- [ ] Permission line printed by `agenticbox run` is derived from the enforced config, not from the CLI flags — one source of truth (no `--network full` showing "allowlist")
+- [ ] `run_harness_sandbox` + `run_real_sandbox` share the hardened `SandboxConfig` builder (one hardening fn, tests on it), so named-agent path gets it too
+- [ ] Breakout regression test: a probe that tries read of `/proc/`, drop to netcat to LAN, fork bomb, write outside `/workspace` — all denied; run in CI against the default image
+- [ ] Documented threat model in `docs/` (what the box promises, what it doesn't: kernel, Docker VM, host) and a `sandbox_core` unit test asserting the HostConfig fields
+**Lang:** Security + product.
+
 ### AB-10 (P2) — untrusted third-party model pack vetting: pfrdn/Muse-Glimmer-1.5-30B-NVFP4-Uncensored-Basalt
 **What:** User flagged `https://huggingface.co/pfrdn/Muse-Glimmer-1.5-30B-NVFP4-Uncensored-Basalt` (1 file, 19,307,681,277 B `.basalt` pack, sha256 `4cdbe760…4efc`, uploaded 2026-12-19 12:50 UTC, 0 downloads, 1 like, 1 follower; base `Bzzimmy/Muse-Glimmer-1.5-30B-NVFP4-Uncensored` created same day 02:05 UTC, one model, 48 downloads; pfrdn account is a 2022 account with one unrelated 2022 ASR model). It is a **possibly contaminated** third-party pack: assume the pack, model card, chat template, tokenizer and drafter can all carry prompt injection / backdoor behaviour. Vet the author, inspect the card + template + tokenizer, then validate **inside the AgenticBox sandbox** (`agenticbox run …`, `--fs readonly --network offline` / allowlist, audit log on) — never with host-side tools, never with the workhorse lanes' credentials/network.
 **Done when:**
