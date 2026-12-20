@@ -162,3 +162,21 @@ AgenticBox gives AI agents real power — terminal, filesystem, browser, network
 - Policy engine (OPA-style audit logging)
 - Multi-agent coordination
 - Managed cloud with SSO, RBAC, VPC
+---
+
+### AB-14 (P1) — agbench hard-tier evolution + gold-anchor repair + qwen-vs-muse rerun (AB-9 blocker)
+**What:** Evolve agbench with harder architecture tasks/evals, then rerun the AB-9 bake-off (qwen via gufo :8080, qwen via basalt, Muse NVFP4 on basalt :8091 pure-VRAM). **Blocker found 2026-12-20:** kernel refactor `d9abdcc` moved the policy verdict core out of `crates/policy-engine/src/lib.rs` into `crates/policy-kernel/src/lib.rs` (`decide_network` :201, `host_matches` :273, `Reason::DomainNotAllowlisted` :131). Gold anchors in the policy-side fixups still point at the old policy-engine bodies, so `--gold` fails before any model runs. All hard-tier results on disk (strix_hard, basalt080_hard, muse_fa_low, muse_ram) were measured against the **pre-fix** snapshot/tests and must not be quoted until rerun.
+**State (verified 2026-12-20):**
+- `agbench2.py --gold`: `fsx` PASS 6/0; `netwild` BROKEN at `agbench2.py:141` (`_netwild_fixup`, "network arm" anchor gone). `loopv6` not reached (expected broken on policy-engine side: `_loop_pe_fixup` anchor `LocalhostOnly => { if host == "localhost" || host == "127.0.0.1"` missing).
+- `agbench.py --gold fssec policyipv6 policyred`: `fssec` PASS 8/0; `policyipv6` BROKEN at `agbench.py:246` (`_pe_matches_fixup` "pe matches anchor missing"); `_pe_host_fixup` :210 and `_pe_check_fixup` :201 stale the same way; `_policyred_fixup` :375 (`_ => PolicyDecision::Deny("Unknown action".into())`) expected stale; `policyred` not reached.
+- `_nc_*` fixups (network-control) still apply — crates/network-control/src/lib.rs unchanged (`host_of` :47, `host_matches` :66, LocalhostOnly :21).
+- `policy-kernel` has no ipv6/ipv4-specific logic; kernel receives raw `resource` in `decide_network` and derives the host itself.
+- Servers: `:8080` gufo = Qwen4-35B-A3B (131k ctx, vision); `:8091` basalt = Muse Glimmer 1.5 30B NVFP4 Uncensored (pure VRAM, per user "keep pure VRAM"; the earlier `--ple-io ram` lane is not the target config); `:8081` down.
+- Governing user rule for untrusted packs (AB-10/AB-12): treat HF repo as possibly contaminated, exercise only inside AgenticBox sandbox (`agx`).
+- Blocked command (do not retry in any form): `python3 - <<EOF` importing agbench and calling `A.build_snapshot(t, gold=True)` — no user consent. Use `python3 agbench.py --gold …` / `python3 agbench2.py --gold …`.
+**Done when:**
+- [ ] Policy-side fixups re-pointed at `crates/policy-kernel/src/lib.rs` and the kernel file added to the `files`/`gold_fixup` maps of `netwild`, `policyipv6`, `loopv6`, `policyred` (do not revert `d9abdcc`)
+- [ ] `python3 agbench.py --gold` and `python3 agbench2.py --gold` fully green for every task (fssec, policyipv6, policyred, fsx, netwild, loopv6)
+- [ ] AB-9 bake-off rerun on the same snapshot/HEAD: strix gufo :8080, RTX basalt, Muse :8091 pure-VRAM — all three hard tasks each
+- [ ] Comparison table (pass/fail, failed test names, tokens/wall/tps) written to WORKHORSES.md; verdict on Muse as workhorse vs side lane
+**Lang:** Bench + Rust.
