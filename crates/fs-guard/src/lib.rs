@@ -33,14 +33,18 @@ impl FsGuard {
         };
 
         // Resolve symlinks / `..` so they cannot escape the allowed roots.
-        // canonicalize() handles existing paths; normalize() is the fallback
-        // for paths that do not exist yet (e.g. a file about to be created).
-        let resolved = candidate
-            .canonicalize()
-            .unwrap_or_else(|_| normalize(&candidate));
+        // For paths that do not exist yet (e.g. a file about to be created) we
+        // canonicalize the nearest existing ancestor and re-join the remaining
+        // segments, so a symlinked parent pointing outside the root cannot be
+        // bypassed by naming a not-yet-existing child.
+        let resolved = canonicalize_or_ancestor(&candidate);
 
         for root in &self.allowed_roots {
-            let root = root.canonicalize().unwrap_or_else(|_| root.clone());
+            // Canonicalize the root the same way as the candidate: if the root
+            // itself does not exist yet, use the nearest existing ancestor's
+            // canonical form plus the missing tail, so a not-yet-created root
+            // (e.g. a scratch dir) still matches a resolved path under it.
+            let root = canonicalize_or_ancestor(root);
             if resolved.starts_with(&root) {
                 return Ok(resolved);
             }
@@ -48,6 +52,34 @@ impl FsGuard {
         warn!("Filesystem access denied for path: {}", resolved.display());
         Err(FsGuardError::Escaped(resolved.display().to_string()))
     }
+}
+
+/// Resolve a path that may not exist yet: canonicalize the nearest existing
+/// ancestor (following symlinks) and re-join the remaining, still-missing
+/// segments. Falls back to lexical normalization only when no ancestor exists.
+fn canonicalize_or_ancestor(path: &Path) -> PathBuf {
+    if let Ok(canon) = path.canonicalize() {
+        return canon;
+    }
+    let mut ancestor = path;
+    let mut tail: Vec<&std::ffi::OsStr> = Vec::new();
+    while let Some(parent) = ancestor.parent() {
+        if let Some(name) = ancestor.file_name() {
+            tail.push(name);
+        }
+        ancestor = parent;
+        if let Ok(canon) = ancestor.canonicalize() {
+            let mut out = canon;
+            for seg in tail.iter().rev() {
+                out.push(seg);
+            }
+            return normalize(&out);
+        }
+        if parent.as_os_str().is_empty() {
+            break;
+        }
+    }
+    normalize(path)
 }
 
 /// Lexically normalize `.` / `..` components without touching the filesystem,
@@ -211,7 +243,9 @@ mod tests {
         let result = g.resolve("src/main.rs");
         assert!(result.is_ok());
         let resolved = result.unwrap();
-        let ws = workspace();
+        // The resolved path is canonical (on Windows it carries the `\\?\`
+        // verbatim prefix), so compare against the canonicalized root.
+        let ws = canonicalize_or_ancestor(&workspace());
         assert!(resolved.starts_with(&ws));
     }
 
@@ -242,5 +276,74 @@ mod tests {
         assert!(g.resolve(data.join("b").to_str().unwrap()).is_ok());
         assert!(g.resolve(app.join("c").to_str().unwrap()).is_ok());
         assert!(g.resolve(outside_root()).is_err());
+    }
+
+    // ── Symlinked parent escape (audit #2) ─────────────────
+
+    #[cfg(unix)]
+    #[test]
+    fn symlinked_parent_cannot_escape_with_new_child() {
+        let base = std::env::temp_dir().join(format!("fsg-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let root = base.join("root");
+        let outside = base.join("outside");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::create_dir_all(&outside).unwrap();
+        // root/link -> outside (the symlink lives INSIDE the allowed root)
+        std::os::unix::fs::symlink(&outside, root.join("link")).unwrap();
+
+        let g = FsGuard::new(vec![root.clone()]);
+        // Target does not exist yet: canonicalize() fails, so the guard must
+        // still follow the existing symlinked parent and refuse.
+        let target = root.join("link").join("newfile.txt");
+        let result = g.resolve(target.to_str().unwrap());
+        assert!(result.is_err(), "symlink escape via /link/newfile.txt must be blocked, got {:?}", result);
+
+        // And a real path inside the root is still fine.
+        let ok = root.join("new-file-ok.txt");
+        assert!(g.resolve(ok.to_str().unwrap()).is_ok());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn nested_missing_segments_below_existing_symlink_are_refused() {
+        let base = std::env::temp_dir().join(format!("fsg-nest-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let root = base.join("root");
+        let outside = base.join("outside");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::create_dir_all(&outside).unwrap();
+        std::os::unix::fs::symlink(&outside, root.join("link")).unwrap();
+
+        let g = FsGuard::new(vec![root.clone()]);
+        let nested = root.join("link").join("a").join("b").join("c.txt");
+        let result = g.resolve(nested.to_str().unwrap());
+        assert!(result.is_err(), "deep nested escape must be blocked");
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn nested_missing_segments_below_existing_symlink_are_refused() {
+        // Windows: creating a directory symlink needs SeCreateSymbolicLinkPrivilege
+        // (admin or Developer Mode). Skip when the OS refuses, don't fail.
+        let base = std::env::temp_dir().join(format!("fsg-nest-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let root = base.join("root");
+        let outside = base.join("outside");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::create_dir_all(&outside).unwrap();
+        if std::os::windows::fs::symlink_dir(&outside, root.join("link")).is_err() {
+            eprintln!("skipping: cannot create directory symlink on this Windows host");
+            let _ = std::fs::remove_dir_all(&base);
+            return;
+        }
+
+        let g = FsGuard::new(vec![root.clone()]);
+        let nested = root.join("link").join("a").join("b").join("c.txt");
+        let result = g.resolve(nested.to_str().unwrap());
+        assert!(result.is_err(), "deep nested escape must be blocked");
+        let _ = std::fs::remove_dir_all(&base);
     }
 }
