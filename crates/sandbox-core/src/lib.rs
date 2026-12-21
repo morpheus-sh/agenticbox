@@ -25,6 +25,9 @@ pub struct SandboxConfig {
     pub resources: SandboxResources,
     pub network_mode: String,
     pub working_dir: Option<String>,
+    /// Container user (`Config.user`). Defaults to `SANDBOX_USER` (non-root).
+    #[serde(default)]
+    pub user: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -34,10 +37,25 @@ pub struct SandboxMount {
     pub read_only: bool,
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SandboxResources {
     pub memory_mb: Option<i64>,
     pub cpu_count: Option<i64>,
+}
+
+/// Process-count ceiling for a sandboxed container (fork-bomb guard).
+pub const SANDBOX_PIDS_LIMIT: i64 = 256;
+
+/// Non-root container user for sandboxed workloads.
+pub const SANDBOX_USER: &str = "65532:65532";
+
+impl Default for SandboxResources {
+    fn default() -> Self {
+        Self {
+            memory_mb: Some(1024),
+            cpu_count: Some(2),
+        }
+    }
 }
 
 pub struct SandboxHandle {
@@ -407,6 +425,26 @@ impl SandboxManager {
 
     pub async fn create(&self, config: SandboxConfig) -> anyhow::Result<SandboxHandle> {
         let id = format!("sandbox-{}", Uuid::new_v4());
+        let container_config = container_config(&config);
+
+        self.client
+            .create_container(
+                Some(CreateContainerOptions {
+                    name: id.clone(),
+                    ..Default::default()
+                }),
+                container_config,
+            )
+            .await?;
+
+        Ok(SandboxHandle::new(id, self.client.clone()))
+    }
+}
+
+/// Pure builder for the container spec of a sandbox. Kept free of Docker so
+/// the hardening posture (capabilities dropped, read-only rootfs, pids limit,
+/// non-root user) is unit-testable without a daemon.
+pub fn container_config(config: &SandboxConfig) -> Config<String> {
         let host_config = HostConfig {
             mounts: Some(
                 config
@@ -424,10 +462,23 @@ impl SandboxManager {
             memory: config.resources.memory_mb.map(|m| m * 1024 * 1024),
             cpu_count: config.resources.cpu_count,
             network_mode: Some(config.network_mode.clone()),
+            // Security hardening: drop every Linux capability, forbid
+            // privilege escalation and new namespaces, and bound the process
+            // count. The image's own USER still applies; we never request
+            // privileged or a host user namespace.
+            cap_drop: Some(vec!["ALL".to_string()]),
+            cap_add: None,
+            privileged: Some(false),
+            security_opt: Some(vec![
+                "no-new-privileges:true".to_string(),
+                "seccomp=default".to_string(),
+            ]),
+            readonly_rootfs: Some(true),
+            pids_limit: Some(SANDBOX_PIDS_LIMIT),
             ..Default::default()
         };
 
-        let container_config = Config {
+        Config {
             image: Some(config.image.clone()),
             cmd: Some(config.cmd.clone()),
             env: Some(
@@ -438,20 +489,86 @@ impl SandboxManager {
                     .collect(),
             ),
             working_dir: config.working_dir.clone(),
+            // Non-root by default: the image's own USER cannot be relied on,
+            // so pin a non-root UID/GID (65532 = nobody:nogroup).
+            user: Some(config.user.clone().unwrap_or_else(|| SANDBOX_USER.to_string())),
             host_config: Some(host_config),
             ..Default::default()
-        };
+        }
+}
 
-        self.client
-            .create_container(
-                Some(CreateContainerOptions {
-                    name: id.clone(),
-                    ..Default::default()
-                }),
-                container_config,
-            )
-            .await?;
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-        Ok(SandboxHandle::new(id, self.client.clone()))
+    fn config(user: Option<&str>) -> SandboxConfig {
+        SandboxConfig {
+            image: "agenticbox/sandbox:latest".into(),
+            cmd: vec!["sleep".into(), "60".into()],
+            env: HashMap::new(),
+            mounts: vec![SandboxMount {
+                source: "/tmp/ws".into(),
+                target: "/workspace".into(),
+                read_only: false,
+            }],
+            resources: SandboxResources::default(),
+            network_mode: "none".into(),
+            working_dir: Some("/workspace".into()),
+            user: user.map(str::to_string),
+        }
+    }
+
+    #[test]
+    fn host_config_drops_all_capabilities() {
+        let hc = container_config(&config(None)).host_config.unwrap();
+        assert_eq!(hc.cap_drop, Some(vec!["ALL".to_string()]));
+        assert_eq!(hc.cap_add, None);
+        assert_eq!(hc.privileged, Some(false));
+    }
+
+    #[test]
+    fn host_config_forbids_privilege_escalation() {
+        let hc = container_config(&config(None)).host_config.unwrap();
+        let opts = hc.security_opt.unwrap();
+        assert!(opts.iter().any(|o| o.starts_with("no-new-privileges")));
+        assert!(opts.iter().any(|o| o.starts_with("seccomp=")));
+    }
+
+    #[test]
+    fn host_config_readonly_rootfs_and_pid_limit() {
+        let hc = container_config(&config(None)).host_config.unwrap();
+        assert_eq!(hc.readonly_rootfs, Some(true));
+        assert_eq!(hc.pids_limit, Some(SANDBOX_PIDS_LIMIT));
+    }
+
+    #[test]
+    fn host_config_keeps_resources_and_network() {
+        let hc = container_config(&config(None)).host_config.unwrap();
+        assert_eq!(hc.memory, Some(1024 * 1024 * 1024));
+        assert_eq!(hc.cpu_count, Some(2));
+        assert_eq!(hc.network_mode, Some("none".to_string()));
+        assert_eq!(hc.mounts.as_ref().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn container_user_defaults_to_non_root() {
+        let c = container_config(&config(None));
+        assert_eq!(c.user, Some(SANDBOX_USER.to_string()));
+        assert_ne!(c.user.as_deref(), Some("0"));
+        assert_ne!(c.user.as_deref(), Some("root"));
+    }
+
+    #[test]
+    fn container_user_can_be_overridden() {
+        let c = container_config(&config(Some("1000:1000")));
+        assert_eq!(c.user, Some("1000:1000".to_string()));
+    }
+
+    #[test]
+    fn container_image_and_cmd_are_forwarded() {
+        let c = container_config(&config(None));
+        assert_eq!(c.image, Some("agenticbox/sandbox:latest".into()));
+        assert_eq!(c.cmd, Some(vec!["sleep".into(), "60".into()]));
+        assert_eq!(c.working_dir, Some("/workspace".into()));
     }
 }
