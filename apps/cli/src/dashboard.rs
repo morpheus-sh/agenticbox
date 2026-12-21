@@ -23,9 +23,53 @@ use axum::{
 use serde::Deserialize;
 use std::sync::Arc;
 
+/// Constant-time comparison for a shared bearer secret.
+fn secret_matches(presented: &str, expected: &str) -> bool {
+    let a = presented.as_bytes();
+    let b = expected.as_bytes();
+    if a.len() != b.len() {
+        return false;
+    }
+    a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
+}
+
+/// Bearer token the dashboard requires. Generated once per process and
+/// printed on startup so a same-user terminal can copy it; never reused.
+fn dashboard_token() -> String {
+    format!(
+        "{}{}",
+        uuid::Uuid::new_v4().simple(),
+        uuid::Uuid::new_v4().simple()
+    )
+}
+
+/// Rejects any request that does not carry `Authorization: Bearer <token>`.
+async fn require_bearer(
+    State(state): State<Arc<DashboardState>>,
+    req: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> axum::response::Response {
+    let ok = req
+        .headers()
+        .get(axum::http::header::AUTHORIZATION)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.strip_prefix("Bearer "))
+        .map(|t| secret_matches(t, &state.token))
+        .unwrap_or(false);
+    if ok {
+        next.run(req).await
+    } else {
+        axum::response::Response::builder()
+            .status(axum::http::StatusCode::UNAUTHORIZED)
+            .body(axum::body::Body::from("missing or invalid bearer token"))
+            .unwrap()
+    }
+}
+
 /// Shared state for the dashboard server.
 struct DashboardState {
     audit_path: std::path::PathBuf,
+    token: String,
 }
 
 /// Query parameters for the entries endpoint.
@@ -94,20 +138,33 @@ struct VerifyResponse {
 /// querying the audit log. Runs on `127.0.0.1:8081` by default.
 pub async fn serve_dashboard(_port: u16) -> anyhow::Result<()> {
     let audit_path = audit_log::default_audit_log_path();
-    let state = Arc::new(DashboardState { audit_path });
+    let token = match std::env::var("AGENTICBOX_DASHBOARD_TOKEN") {
+        Ok(t) if !t.trim().is_empty() => t.trim().to_string(),
+        _ => dashboard_token(),
+    };
+    let state = Arc::new(DashboardState {
+        audit_path,
+        token: token.clone(),
+    });
 
+    // No permissive CORS: the dashboard is same-origin only, and every /api
+    // route requires the bearer token so a page in another tab cannot read it.
     let app = axum::Router::new()
         .route("/", get(index_handler))
         .route("/api/entries", get(entries_handler))
         .route("/api/stats", get(stats_handler))
         .route("/api/sessions", get(sessions_handler))
         .route("/api/verify", get(verify_handler))
-        .layer(tower_http::cors::CorsLayer::permissive())
+        .route_layer(axum::middleware::from_fn_with_state(
+            state.clone(),
+            require_bearer,
+        ))
         .with_state(state);
 
     let addr = format!("127.0.0.1:{}", 8081);
     let listener = tokio::net::TcpListener::bind(&addr).await?;
     println!("✓ Dashboard running at http://{}", addr);
+    println!("  API token (Bearer): {}", token);
     println!("  Open in your browser to view the audit log.");
     println!("  Press Ctrl+C to stop.\n");
 
@@ -298,3 +355,84 @@ async fn verify_handler(
 /// The embedded dashboard HTML. This is the same as `public/dashboard/index.html`
 /// but with an added "Connect to API" mode that fetches from the local server.
 const DASHBOARD_HTML: &str = include_str!("../../../public/dashboard/index.html");
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn test_state() -> Arc<DashboardState> {
+        Arc::new(DashboardState {
+            audit_path: std::env::temp_dir().join("agenticbox-dashboard-test.jsonl"),
+            token: "test-token".into(),
+        })
+    }
+
+    fn test_app() -> axum::Router {
+        let state = test_state();
+        axum::Router::new()
+            .route("/api/stats", get(stats_handler))
+            .route("/api/entries", get(entries_handler))
+            .route("/api/sessions", get(sessions_handler))
+            .route("/api/verify", get(verify_handler))
+            .route("/", get(index_handler))
+            .route_layer(axum::middleware::from_fn_with_state(
+                state.clone(),
+                require_bearer,
+            ))
+            .with_state(state)
+    }
+
+    fn request(path: &str, auth: Option<&str>) -> axum::http::Request<axum::body::Body> {
+        let mut b = axum::http::Request::builder()
+            .uri(path)
+            .method("GET");
+        if let Some(a) = auth {
+            b = b.header(axum::http::header::AUTHORIZATION, a);
+        }
+        b.body(axum::body::Body::empty()).unwrap()
+    }
+
+    async fn call(app: axum::Router, req: axum::http::Request<axum::body::Body>) -> axum::http::StatusCode {
+        use tower::ServiceExt;
+        app.oneshot(req).await.unwrap().status()
+    }
+
+    #[tokio::test]
+    async fn api_requires_bearer_token() {
+        let app = test_app();
+        for path in ["/", "/api/entries", "/api/stats", "/api/sessions", "/api/verify"] {
+            assert_eq!(call(app.clone(), request(path, None)).await, axum::http::StatusCode::UNAUTHORIZED);
+        }
+    }
+
+    #[tokio::test]
+    async fn api_rejects_wrong_or_malformed_token() {
+        let app = test_app();
+        assert_eq!(call(app.clone(), request("/api/stats", Some("Bearer nope"))).await, axum::http::StatusCode::UNAUTHORIZED);
+        assert_eq!(call(app.clone(), request("/api/stats", Some("test-token"))).await, axum::http::StatusCode::UNAUTHORIZED);
+    }
+
+    #[tokio::test]
+    async fn api_accepts_valid_token() {
+        let app = test_app();
+        let status = call(app.clone(), request("/api/stats", Some("Bearer test-token"))).await;
+        assert_ne!(status, axum::http::StatusCode::UNAUTHORIZED);
+    }
+
+    #[test]
+    fn secret_matches_is_exact() {
+        assert!(secret_matches("abc", "abc"));
+        assert!(!secret_matches("abc", "abd"));
+        assert!(!secret_matches("abc", "abcd"));
+        assert!(!secret_matches("", "abc"));
+    }
+
+    #[test]
+    fn dashboard_token_is_64_hex_chars_and_unique() {
+        let t1 = dashboard_token();
+        let t2 = dashboard_token();
+        assert_eq!(t1.len(), 64);
+        assert!(t1.chars().all(|c| c.is_ascii_hexdigit()));
+        assert_ne!(t1, t2);
+    }
+}
