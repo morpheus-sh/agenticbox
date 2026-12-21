@@ -2609,6 +2609,7 @@ fn run_real_sandbox(spec: &SandboxSpec) -> Result<i64> {
             resources: sandbox_core::SandboxResources::default(),
             network_mode: network_docker.into(),
             working_dir: Some("/workspace".into()),
+            user: None,
         };
 
         // Create + start
@@ -2711,6 +2712,7 @@ fn run_harness_sandbox(spec: &HarnessSpec) -> Result<i64> {
             resources: sandbox_core::SandboxResources::default(),
             network_mode: network_docker.into(),
             working_dir: Some("/workspace".into()),
+            user: None,
         };
 
         let handle = mgr.create(config).await?;
