@@ -794,12 +794,12 @@ mod tests {
                 "test-agent",
                 "network:outbound",
                 "https://evil.com",
-                "Domain not in allowlist",
+                "Domain evil.com not in allowlist",
             )
             .unwrap();
 
         assert!(entry.decision.is_denied());
-        assert_eq!(entry.decision.reason(), "Domain not in allowlist");
+        assert_eq!(entry.decision.reason(), "Domain evil.com not in allowlist");
 
         cleanup(&path);
     }
@@ -1217,7 +1217,7 @@ mod tests {
             identity_id: None,
             action: "network:outbound".into(),
             resource: "https://api.github.com".into(),
-            decision: Decision::Deny("Domain not in allowlist".into()),
+            decision: Decision::Deny("Domain evil.com not in allowlist".into()),
             prev_hash: "genesis".into(),
             self_hash: "abc123".into(),
         };
@@ -1232,14 +1232,14 @@ mod tests {
         assert!(json.contains("\"resource\": \"https://api.github.com\""));
         assert!(json.contains("\"prev_hash\": \"genesis\""));
         assert!(json.contains("\"self_hash\": \"abc123\""));
-        assert!(json.contains("\"deny\": \"Domain not in allowlist\""));
+        assert!(json.contains("\"deny\": \"Domain evil.com not in allowlist\""));
 
         // Round-trip: parse back
         let parsed: AuditEntry = serde_json::from_str(&json).unwrap();
         assert_eq!(parsed.seq, 1);
         assert_eq!(parsed.agent_name, "demo-agent");
         assert!(parsed.decision.is_denied());
-        assert_eq!(parsed.decision.reason(), "Domain not in allowlist");
+        assert_eq!(parsed.decision.reason(), "Domain evil.com not in allowlist");
     }
 
     #[test]

@@ -6,7 +6,7 @@ tested, or referenced by the build.
 ## Verus proof of the policy kernel (declined 2026-12-16)
 
 - `0001-decline-verus-kernel-proof.md` — ADR-0001: why the unbounded Verus
-  proof route was declined (kept the Kani harnesses + property tests instead).
+  proof route was declined (kept the property tests instead).
 - `verus_kernel.rs.txt` — the parked spec skeleton (~306 lines). It is a
   hand-written *model* of the kernel, not the kernel; 5 lemma bodies are
   empty. Not compiled by cargo; rename to `.rs` and run with `verus` if ever

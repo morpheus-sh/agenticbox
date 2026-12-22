@@ -6,6 +6,7 @@
 //! that is a product decision, not a refactor.
 
 use policy_engine::{PolicyDecision, PolicyEngine, PolicyRequest};
+use policy_kernel::Reason;
 use shared_types::{FsPermission, NetworkPolicy, PermissionSet};
 
 // ── frozen legacy implementation (do not "fix"; it is the oracle) ───────
@@ -23,7 +24,7 @@ fn legacy_evaluate(req: &PolicyRequest) -> PolicyDecision {
             FsPermission::ReadOnly | FsPermission::ReadWrite => PolicyDecision::Allow,
             _ => PolicyDecision::Deny("Filesystem read not granted".into()),
         },
-        "fs:write" => match req.permissions.filesystem {
+        "fs:write" | "fs:append" | "fs:delete" => match req.permissions.filesystem {
             FsPermission::ReadWrite => PolicyDecision::Allow,
             _ => PolicyDecision::Deny("Filesystem write not granted".into()),
         },
@@ -42,11 +43,16 @@ fn legacy_evaluate(req: &PolicyRequest) -> PolicyDecision {
                     if domains.iter().any(|d| legacy_host_matches(&host, d)) {
                         PolicyDecision::Allow
                     } else {
-                        PolicyDecision::Deny("Domain not in allowlist".into())
+                        let raw = raw_host_of(&req.resource);
+                        if raw.is_empty() {
+                            PolicyDecision::Deny("Domain not in allowlist".into())
+                        } else {
+                            PolicyDecision::Deny(format!("Domain {raw} not in allowlist"))
+                        }
                     }
                 }
                 NetworkPolicy::LocalhostOnly => {
-                    if host == "localhost" || host == "127.0.0.1" {
+                    if legacy_is_loopback(&host) {
                         PolicyDecision::Allow
                     } else {
                         PolicyDecision::Deny("Only localhost allowed".into())
@@ -55,11 +61,17 @@ fn legacy_evaluate(req: &PolicyRequest) -> PolicyDecision {
                 NetworkPolicy::Offline => PolicyDecision::Deny("Network is offline".into()),
             }
         }
-        _ => PolicyDecision::Deny("Unknown action".into()),
+        _ => PolicyDecision::Deny(format!("Unknown action: {}", req.action)),
     }
 }
 
 fn legacy_host_of(destination: &str) -> String {
+    raw_host_of(destination).to_lowercase()
+}
+
+/// The kernel's `host_of` does not lowercase (it returns a slice); the
+/// message therefore names the host as written in the request.
+fn raw_host_of(destination: &str) -> String {
     let after_scheme = destination
         .split_once("://")
         .map(|(_, rest)| rest)
@@ -73,7 +85,26 @@ fn legacy_host_of(destination: &str) -> String {
         .map(|(_, rest)| rest)
         .unwrap_or(authority);
     let host = host.rsplit_once(':').map(|(h, _)| h).unwrap_or(host);
-    host.to_lowercase()
+    host.to_string()
+}
+
+/// Mirrors the kernel's `is_loopback`: `localhost`, any `127.x.y.z`, `::1`
+/// (bracketed or bare). Every other case keeps the legacy verdict.
+fn legacy_is_loopback(host: &str) -> bool {
+    if host.eq_ignore_ascii_case("localhost") {
+        return true;
+    }
+    let host = host.trim_start_matches('[').trim_end_matches(']');
+    if host == "::1" {
+        return true;
+    }
+    if let Some(rest) = host.strip_prefix("127.") {
+        return !rest.is_empty()
+            && rest
+                .split('.')
+                .all(|p| p.len() <= 3 && p.bytes().all(|b| b.is_ascii_digit()));
+    }
+    false
 }
 
 fn legacy_host_matches(host: &str, allowed: &str) -> bool {
@@ -91,6 +122,8 @@ fn actions() -> Vec<String> {
         "terminal:exec",
         "fs:read",
         "fs:write",
+        "fs:append",
+        "fs:delete",
         "browser:use",
         "network:outbound",
         "", // non-action
@@ -218,7 +251,23 @@ fn verdict_matches_decision() {
                 assert!(verdict.is_consistent());
                 assert_eq!(verdict.allow, matches!(decision, PolicyDecision::Allow));
                 if let Some(reason) = verdict.reason {
-                    assert_eq!(decision_to_message(decision), reason.message().to_string());
+                    let msg = decision_to_message(decision);
+                    match reason {
+                        Reason::DomainNotAllowlisted => {
+                            // Either the bare kernel wording (empty host) or
+                            // the adapter naming the host it refused.
+                            assert!(
+                                msg == reason.message()
+                                    || msg.ends_with(" not in allowlist")
+                                        && msg.starts_with("Domain "),
+                                "unexpected allowlist message {msg:?}"
+                            );
+                        }
+                        Reason::UnknownAction => {
+                            assert_eq!(msg, format!("Unknown action: {}", req.action));
+                        }
+                        other => assert_eq!(msg, other.message().to_string()),
+                    }
                 }
             }
         }

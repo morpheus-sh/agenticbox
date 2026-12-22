@@ -40,7 +40,7 @@ impl PolicyEngine {
     /// core. See `docs/policy-kernel.md`.
     pub fn evaluate(&self, req: PolicyRequest) -> PolicyDecision {
         info!("Evaluating policy: {} on {}", req.action, req.resource);
-        to_decision(self.verdict(&req))
+        to_decision(&self.verdict(&req), &req)
     }
 
     /// The verdict, without the message rendering. Exposed so callers (and
@@ -80,13 +80,31 @@ fn network<'a>(policy: &NetworkPolicy, allowlist: &'a [&'a str]) -> Network<'a> 
     }
 }
 
-fn to_decision(verdict: Verdict) -> PolicyDecision {
+fn to_decision(verdict: &Verdict, req: &PolicyRequest) -> PolicyDecision {
     match verdict.reason {
         None if verdict.allow => PolicyDecision::Allow,
-        Some(reason) => PolicyDecision::Deny(reason.message().to_string()),
+        Some(reason) => PolicyDecision::Deny(render_reason(reason, req)),
         // Unreachable by the kernel's verdict-discipline invariant; deny is the
         // safe fallback if that invariant is ever broken.
         None => PolicyDecision::Deny(Reason::UnknownAction.message().to_string()),
+    }
+}
+
+/// Static reasons keep the kernel's wording; the two denials that name what was
+/// refused (host, action) are rendered here from the request the kernel already
+/// had in hand.
+fn render_reason(reason: Reason, req: &PolicyRequest) -> String {
+    match reason {
+        Reason::DomainNotAllowlisted => {
+            let host = policy_kernel::host_of(&req.resource);
+            if host.is_empty() {
+                "Domain not in allowlist".to_string()
+            } else {
+                format!("Domain {host} not in allowlist")
+            }
+        }
+        Reason::UnknownAction => format!("Unknown action: {}", req.action),
+        other => other.message().to_string(),
     }
 }
 

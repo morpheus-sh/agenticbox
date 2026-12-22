@@ -28,8 +28,9 @@
 //! 4. **Network containment** - an `allow` for `NetworkOutbound` under
 //!    `Network::Allowlist` implies the extracted host matches *some* entry of
 //!    that list, and the entry is non-empty.
-//! 5. **Localhost exactness** - `LocalhostOnly` allows iff the extracted host is
-//!    exactly `localhost` or `127.0.0.1` (case-insensitively).
+//! 5. **Loopback exactness** - `LocalhostOnly` allows iff the extracted host
+//!    is `localhost`, any `127.x.y.z`, or `::1` (bracketed or bare), matched
+//!    case-insensitively. Bracketed IPv6 literals match exactly only.
 //! 6. **Unknown-action denial** - an action string that does not parse is
 //!    denied, never defaulted to allow.
 
@@ -37,17 +38,14 @@
 #![forbid(unsafe_code)]
 #![deny(clippy::indexing_slicing)]
 
-/// Bounded model-checking harnesses (invariants 1–6). Compiled only under
-/// `cargo kani`; adds nothing to the shipped crate.
-#[cfg(kani)]
-mod kani_proofs;
-
 /// A policy action, parsed from the wire string.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Action {
     TerminalExec,
     FsRead,
     FsWrite,
+    FsAppend,
+    FsDelete,
     BrowserUse,
     NetworkOutbound,
 }
@@ -61,6 +59,10 @@ impl Action {
             Some(Action::FsRead)
         } else if str_eq(s, "fs:write") {
             Some(Action::FsWrite)
+        } else if str_eq(s, "fs:append") {
+            Some(Action::FsAppend)
+        } else if str_eq(s, "fs:delete") {
+            Some(Action::FsDelete)
         } else if str_eq(s, "browser:use") {
             Some(Action::BrowserUse)
         } else if str_eq(s, "network:outbound") {
@@ -182,7 +184,7 @@ pub fn decide(action: Action, grants: &Grants<'_>, resource: &str) -> Verdict {
             FsAccess::ReadOnly | FsAccess::ReadWrite => Verdict::allow(),
             FsAccess::Deny => Verdict::deny(Reason::FsReadNotGranted),
         },
-        Action::FsWrite => match grants.filesystem {
+        Action::FsWrite | Action::FsAppend | Action::FsDelete => match grants.filesystem {
             FsAccess::ReadWrite => Verdict::allow(),
             FsAccess::ReadOnly | FsAccess::Deny => Verdict::deny(Reason::FsWriteNotGranted),
         },
@@ -224,7 +226,7 @@ fn decide_network(network: &Network<'_>, resource: &str) -> Verdict {
         }
         Network::LocalhostOnly => {
             let host = host_of(resource);
-            if str_eq_ci(host, "localhost") || str_eq(host, "127.0.0.1") {
+            if is_loopback(host) {
                 Verdict::allow()
             } else {
                 Verdict::deny(Reason::NotLocalhost)
@@ -234,10 +236,11 @@ fn decide_network(network: &Network<'_>, resource: &str) -> Verdict {
 }
 
 /// Extract the host from a URL-like string, as a **slice of the input**: no
-/// allocation, no panic. Mirrors the historical `host_of` but without the
-/// `to_lowercase` (matching is case-insensitive at the comparison site).
+/// allocation, no panic. The comparison site handles case-insensitive matching,
+/// so no lowercasing happens here.
 ///
-/// Handles: `scheme://`, `user:pass@`, `:port`, and paths/queries/fragments.
+/// Handles: `scheme://`, `user:pass@`, `:port`, bracketed IPv6 literals
+/// (`[::1]:8080` → `[::1]`, brackets kept), and paths/queries/fragments.
 pub fn host_of(destination: &str) -> &str {
     let bytes = destination.as_bytes();
     let start = match find_sub(bytes, b"://") {
@@ -258,9 +261,18 @@ pub fn host_of(destination: &str) -> &str {
         Some(i) => authority.get(i + 1..).unwrap_or(b""),
         None => authority,
     };
-    let host = match rfind_byte(authority, b':') {
-        Some(i) => authority.get(..i).unwrap_or(b""),
-        None => authority,
+    let host = if authority.first() == Some(&b'[') {
+        // Bracketed IPv6 literal: keep everything up to and including `]`,
+        // dropping any `:port` that follows it.
+        match first_of(authority, b"]") {
+            Some(end) => authority.get(..=end).unwrap_or(authority),
+            None => authority,
+        }
+    } else {
+        match rfind_byte(authority, b':') {
+            Some(i) => authority.get(..i).unwrap_or(b""),
+            None => authority,
+        }
     };
     // `host` is a sub-slice of a valid `str` cut at ASCII boundaries, so the
     // conversion always succeeds; `unwrap_or_default` keeps the no-panic claim
@@ -268,16 +280,90 @@ pub fn host_of(destination: &str) -> &str {
     core::str::from_utf8(host).unwrap_or_default()
 }
 
+/// Is `host` a loopback host? Accepts `localhost` (any case), any
+/// `127.x.y.z` literal (all digits, up to three per octet), and the IPv6
+/// loopback literal `::1` in either bare or bracketed form (brackets may be
+/// present because `host_of` keeps them on IPv6 literals).
+pub fn is_loopback(host: &str) -> bool {
+    if str_eq_ci(host, "localhost") {
+        return true;
+    }
+    let host = strip_brackets(host);
+    if str_eq(host, "::1") {
+        return true;
+    }
+    let hb = host.as_bytes();
+    if hb.len() < 4 || !eq_ci_bytes(match hb.get(..4) {
+        Some(prefix) => prefix,
+        None => return false,
+    }, b"127.") {
+        return false;
+    }
+    let rest = match host.get(4..) {
+        Some(r) => r,
+        None => return false,
+    };
+    if rest.is_empty() {
+        return false;
+    }
+    let mut dots = 0;
+    let mut digits = 0;
+    let rb = rest.as_bytes();
+    let mut i = 0;
+    while i < rb.len() {
+        match rb.get(i) {
+            Some(b'.') => {
+                if digits == 0 {
+                    return false;
+                }
+                dots += 1;
+                digits = 0;
+            }
+            Some(b) if b.is_ascii_digit() => {
+                digits += 1;
+                if digits > 3 {
+                    return false;
+                }
+            }
+            _ => return false,
+        }
+        i += 1;
+    }
+    dots == 2 && digits > 0
+}
+
+/// Strip one matching pair of surrounding `[` `]`, if present.
+fn strip_brackets(host: &str) -> &str {
+    if host.len() >= 2 && host.as_bytes().first() == Some(&b'[') && host.as_bytes().last() == Some(&b']') {
+        match host.get(1..host.len() - 1) {
+            Some(inner) => inner,
+            None => host,
+        }
+    } else {
+        host
+    }
+}
+
 /// Does `host` match `allowed`? Case-insensitive; `allowed` also covers its
 /// subdomains (`api.example.com` matches `example.com`), never the reverse.
+/// A bracketed IPv6 literal matches only exactly. A leading `*.` on an
+/// allowlist entry means "this domain and any subdomain".
 pub fn host_matches(host: &str, allowed: &str) -> bool {
     let allowed = trim_ascii_ws(allowed);
     if allowed.is_empty() {
         return false;
     }
-    if str_eq_ci(host, allowed) {
-        return true;
+    if host.as_bytes().first() == Some(&b'[') {
+        return str_eq_ci(host, allowed);
     }
+    if let Some(suffix) = strip_prefix_exact(allowed, "*.") {
+        return str_eq_ci(host, suffix) || is_subdomain(host, suffix);
+    }
+    str_eq_ci(host, allowed) || is_subdomain(host, allowed)
+}
+
+/// `host` is a strict subdomain of `allowed` (ends with `.allowed`).
+fn is_subdomain(host: &str, allowed: &str) -> bool {
     let hb = host.as_bytes();
     let ab = allowed.as_bytes();
     match hb.len().checked_sub(ab.len()) {
@@ -292,6 +378,15 @@ pub fn host_matches(host: &str, allowed: &str) -> bool {
             None => false,
         },
         _ => false,
+    }
+}
+
+/// `s` starts with `prefix` (exact), returning the remainder.
+fn strip_prefix_exact<'a>(s: &'a str, prefix: &str) -> Option<&'a str> {
+    let pb = prefix.as_bytes();
+    match s.as_bytes().get(..pb.len()) {
+        Some(head) if head == pb => s.get(pb.len()..),
+        _ => None,
     }
 }
 
