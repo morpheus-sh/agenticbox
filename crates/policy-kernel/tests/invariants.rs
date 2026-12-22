@@ -3,7 +3,7 @@
 //! the claims a proof assistant would be asked to discharge.
 
 use policy_kernel::{
-    decide, host_matches, host_of, Action, FsAccess, Grants, Network, Reason, Verdict,
+    decide, host_matches, host_of, is_loopback, Action, FsAccess, Grants, Network, Reason, Verdict,
 };
 
 fn actions() -> Vec<Action> {
@@ -11,6 +11,8 @@ fn actions() -> Vec<Action> {
         Action::TerminalExec,
         Action::FsRead,
         Action::FsWrite,
+        Action::FsAppend,
+        Action::FsDelete,
         Action::BrowserUse,
         Action::NetworkOutbound,
     ]
@@ -194,7 +196,9 @@ fn allowlist_allow_has_a_witness() {
     }
 }
 
-/// Invariant 5: LocalhostOnly is exact - no subdomains, no lookalikes.
+/// Invariant 5: LocalhostOnly covers exactly the loopback set - no
+/// subdomains, no lookalikes. The set is `localhost`, any `127.x.y.z`, and
+/// the IPv6 loopback `::1` (bracketed or bare).
 #[test]
 fn localhost_only_is_exact() {
     let g = Grants {
@@ -207,11 +211,37 @@ fn localhost_only_is_exact() {
         let allowed = decide(Action::NetworkOutbound, &g, r).allow;
         // `host_of` is independently covered by `host_matching_cases`.
         let host = host_of(r);
-        let expect = host.eq_ignore_ascii_case("localhost") || host == "127.0.0.1";
+        let expect = is_loopback(host);
         assert_eq!(
             allowed, expect,
             "localhost decision wrong for {r:?} (host={host:?})"
         );
+    }
+    // Every member of the loopback set is allowed; every near-miss is not.
+    for yes in [
+        "localhost",
+        "LOCALHOST",
+        "127.0.0.1",
+        "127.1.2.3",
+        "127.0.0.255",
+        "::1",
+        "[::1]",
+    ] {
+        assert!(is_loopback(yes), "{yes:?} must be loopback");
+    }
+    for no in [
+        "::2",
+        "[::2]",
+        "127.",
+        "127.0.0",
+        "127.0.0.1.1",
+        "127.0.0.1.evil.com",
+        "128.0.0.1",
+        "127.0.0.1000",
+        "127.a.b.c",
+        "localhost.evil.com",
+    ] {
+        assert!(!is_loopback(no), "{no:?} must not be loopback");
     }
 }
 
@@ -232,10 +262,33 @@ fn unknown_actions_deny() {
         "terminal:exec",
         "fs:read",
         "fs:write",
+        "fs:append",
+        "fs:delete",
         "browser:use",
         "network:outbound",
     ] {
         assert!(Action::parse(action).is_some(), "should parse: {action:?}");
+    }
+}
+
+/// `fs:append` and `fs:delete` mirror `fs:write`: allowed only under
+/// `ReadWrite`, same deny reason otherwise.
+#[test]
+fn append_delete_mirror_write() {
+    for action in [Action::FsAppend, Action::FsDelete] {
+        for fs in fs_levels() {
+            let g = Grants {
+                terminal: false,
+                filesystem: fs,
+                browser: false,
+                network: Network::Offline,
+            };
+            let v = decide(action, &g, "/workspace/x");
+            let w = decide(Action::FsWrite, &g, "/workspace/x");
+            assert_eq!(v.allow, fs == FsAccess::ReadWrite, "{action:?} under {fs:?}");
+            assert_eq!(v.reason, w.reason, "{action:?} reason under {fs:?}");
+            assert_eq!(v.allow, w.allow, "{action:?} verdict under {fs:?}");
+        }
     }
 }
 
@@ -267,6 +320,10 @@ fn host_matching_cases() {
         ("api.example.com", "example.com"),
         ("a.b.example.com", "example.com"),
         ("api.example.com", "  API.example.com "),
+        ("github.com", "*.github.com"),
+        ("api.github.com", "*.github.com"),
+        ("deep.api.github.com", "*.github.com"),
+        ("[::1]", "[::1]"),
     ];
     let no = [
         ("notexample.com", "example.com"),
@@ -274,6 +331,10 @@ fn host_matching_cases() {
         ("example.com", "api.example.com"),
         ("", ""),
         ("anything", ""),
+        ("[::1]:1", "[::1]"),
+        ("[::1]", "::1"),
+        ("github.attack.com", "*.github.com"),
+        ("notgithub.com", "*.github.com"),
     ];
     for (host, allowed) in yes {
         assert!(

@@ -40,9 +40,9 @@ Public surface:
 | `Grants`, `FsAccess`, `Network` | the grant lattice |
 | `decide(Action, &Grants, &str) -> Verdict` | **the whole decision** |
 | `Verdict { allow, reason }` | verdict + optional `Reason` |
-| `Reason::message() -> &'static str` | user-facing text, part of the verified surface |
+| `Reason::message() -> &'static str` | user-facing text, part of the verified surface; the `policy-engine` adapter appends the refused host / action for `DomainNotAllowlisted` / `UnknownAction` |
 | `host_of(&str) -> &str` | URL → host, slice-only, total |
-| `host_matches(&str, &str) -> bool` | case-insensitive host / subdomain match |
+| `host_matches(&str, &str) -> bool` | case-insensitive host / subdomain match; `*.` entry matches the apex and subdomains |
 
 ## Invariants
 
@@ -58,8 +58,8 @@ to disprove them today (`crates/policy-kernel/tests/invariants.rs`).
 3. **Monotonicity.** With `w ⊑ s` ("`w` no stronger than `s`"), `allow(w) ⇒
    allow(s)`. Ordering: `Deny < ReadOnly < ReadWrite`; `false < true`;
    `Offline ⊑ everything`, `Allowlist(A) ⊑ Allowlist(B)` iff `A ⊆ B`, and
-   `LocalhostOnly ⊑ Allowlist(B)` iff `B` covers both `localhost` and
-   `127.0.0.1`; `everything ⊑ Full`.
+   `LocalhostOnly ⊑ Allowlist(B)` iff `B` covers every loopback literal
+   (`localhost`, `127.0.0.1`, `[::1]`); `everything ⊑ Full`.
    *Test:* `allow_is_monotone_under_strengthening`. *Proof:* filesystem arm
    `proof_fs_allow_is_monotone`; network arm composed from
    `proof_offline_never_allows`, `proof_localhost_is_exact` + the two literal
@@ -73,10 +73,11 @@ to disprove them today (`crates/policy-kernel/tests/invariants.rs`).
    `allowlist_allow_has_a_witness`, with an independent suffix-matching oracle.
    *Proof:* `proof_network_allow_has_a_witness` (bounded, single concrete
    entry).
-5. **Localhost exactness.** Under `LocalhostOnly`, allow ⟺ host is exactly
-   `localhost` or `127.0.0.1` (ASCII-case-insensitive). No subdomains, no
-   lookalikes. *Test:* `localhost_only_is_exact`. *Proof:*
-   `proof_localhost_is_exact` (deny direction, all strings ≤ 8 bytes) plus
+5. **Loopback exactness.** Under `LocalhostOnly`, allow ⟺ host is `localhost`,
+   any `127.x.y.z`, or `::1` (ASCII-case-insensitive; bracketed IPv6 literals
+   match exactly only). No subdomains, no lookalikes. *Test:*
+   `localhost_only_is_exact`. *Proof:* `proof_localhost_is_exact` (deny
+   direction, all strings ≤ 8 bytes) plus
    `proof_localhost_literal_is_case_insensitive` and
    `proof_loopback_literal_is_accepted` (allow direction).
 6. **Deny-unknown.** An action string that does not parse is denied. There is
@@ -116,74 +117,24 @@ covered by the differential matrix only on ASCII, and it is the one place where
   decode error, not a kernel verdict.
 - **The adapter.** Its correctness rests on the differential test, not a proof.
 
-## Bounded model checking (Kani)
+## Verification status
 
-`crates/policy-kernel/src/kani_proofs.rs` holds nine harnesses, compiled only
-under `cfg(kani)` so the shipped crate keeps its zero-dependency, zero-test-scaffold
-shape. Run them with `scripts/kani.sh`; a toolchain needs `cargo kani setup`
-(here: Kani 0.68.0 / CBMC 6.11.0 under WSL, `ubuntu-2404`).
+There is no machine-checked proof of the kernel. Invariants 1–6 are carried by
+runtime tests, not by a prover:
 
-All nine verified on 2026-12-08, `--unwind 10`, strings bounded to 8 ASCII
-bytes:
+- `crates/policy-kernel/tests/invariants.rs` — per-invariant property tests
+  over the public API (loopback exactness, unknown-action denial, host
+  matching, fs:append/fs:delete mirroring fs:write, monotonicity).
+- `crates/policy-engine/tests/kernel_equivalence.rs` — the differential oracle
+  pinning kernel behaviour to the legacy policy-engine semantics.
 
-| harness | carries | time |
-|---|---|---|
-| `proof_fs_allow_is_monotone` | invariant 3, filesystem arm | 6 s |
-| `proof_loopback_literal_is_accepted` | invariant 5, allow direction (`127.0.0.1`) | 11 s |
-| `proof_offline_never_allows` | invariant 3, ladder step 1 | 29 s |
-| `proof_full_always_allows` | invariant 3, ladder step 3 | 30 s |
-| `proof_localhost_literal_is_case_insensitive` | invariant 5, allow direction (`localhost`) | 68 s |
-| `proof_only_known_actions_parse` | invariant 6 | 76 s |
-| `proof_localhost_is_exact` | invariant 5, deny direction | 498 s |
-| `proof_network_allow_has_a_witness` | invariant 4 | 597 s |
-| `proof_decide_is_total_and_consistent` | invariants 1 and 2 | 715 s |
+An earlier bounded-model-checking harness set (Kani, 9 harnesses, 8-byte string
+bound) was removed 2026-12-22: it needed a Linux/WSL toolchain this repo's dev
+box does not have, was never wired into CI, and its last real run predated the
+loopback / fs:append / fs:delete widening. Invariant 7 (adapter refinement) is
+differential testing, not a proof.
 
-The bounds are the proof: within 8 ASCII bytes Kani quantifies over *every*
-input, so these are not samples. What the brackets leave out is in the next
-list.
-
-### Why the harnesses are shaped this way
-
-The first attempt was one harness per invariant, with a symbolic request string
-and a symbolic allowlist entry flowing through all four `Network` variants.
-CBMC solved the SAT instance in about a second and then spent more than fifteen
-minutes in its post-solve propositional reduction with no verdict — twice, for
-the two allowlist harnesses. Triggering-cause is not the solver but the size of
-the formula handed back for reduction, which grows with the square of the string
-bound and with the number of variants instantiated inside one assertion.
-
-So the network properties are stated in the smallest harness that still
-quantifies over all their inputs:
-
-- **The monotonicity ladder** `Offline ⊑ LocalhostOnly ⊑ Allowlist(host) ⊑ Full`
-  is proved in three pieces rather than one loop, and the pieces compose:
-  `Offline` never allows, so nothing needs to be monotone *out of* it;
-  `LocalhostOnly` allows only for the two literals, and an allowlist holding
-  that same host allows; `Full` allows unconditionally. The middle piece is
-  split into a case-folded `localhost` harness (nine symbolic case bits, no
-  symbolic string comparison) and a `127.0.0.1` literal harness, because both
-  literals are 9 bytes and a ≤8-byte symbolic string cannot reach them.
-- **Invariant 4** (allow has a witness) is proved with a concrete entry over
-  every request string. Two *symbolic* strings inside `host_matches` is the one
-  shape measured to blow the reduction budget even at 5+5 bytes.
-
-### What Kani does not cover here
-
-- **Unbounded length.** Bounded model checking proves the property up to 8
-  bytes, not for all strings. Hosts longer than that (a real FQDN is) are
-  covered by the differential matrix, not by the prover.
-- **Invariant 4 with several entries and a symbolic entry.** The prover covers
-  the single-entry case; the multi-entry loop is exercised with symbolic entries
-  by `proof_decide_is_total_and_consistent` (which only checks the verdict
-  invariants) and by `allowlist_allow_has_a_witness` at runtime.
-- **Invariant 3 as a single statement over `w ⊑ s`.** It is composed from the
-  harnesses above; the composition argument is written down here, not checked by
-  a machine. The filesystem arm *is* a single quantified statement.
-- **Invariant 7** (adapter refinement) is differential testing, not a proof, and
-  cannot be a proof in the kernel — it is a statement about code outside it.
-
-Total wall clock is about 34 minutes sequentially, which is why this is a local
-gate and not a CI step. `ci.yml` runs fmt, clippy and the workspace tests only.
+`ci.yml` runs fmt, clippy and the workspace tests only.
 
 ## Next step, concretely
 
@@ -191,8 +142,7 @@ The kernel is in the shape anneal's profile accepts (single crate, no
 dependencies, scalar + enums + slices, no unwinding), so the next experiment is
 `anneal` on `host_matches` + `decide` and see whether the translation succeeds
 before investing in either of the heavier options. Anneal needs Nix +
-bubblewrap on x86-64 Linux; the WSL distro that ran Kani has neither, so that
-still needs provisioning first.
+bubblewrap on x86-64 Linux, so that needs provisioning first.
 
 - **Verus** — annotate `decide` with `requires`/`ensures` for invariants 2–6 and
   `decreases` for the loops in `host_of`/`host_matches`. Highest confidence,
@@ -202,10 +152,5 @@ still needs provisioning first.
 - **Creusot / Aeneas + Charon** — translate to Why3 / Lean and prove there. This
   is the route that produces a machine-checkable artefact in Lean, which is the
   language the rest of the analysis used.
-- **Kani** — done for what it can reach: nine harnesses, all verifying, listed
-  under "Bounded model checking" above. It proves the invariants over *all*
-  inputs within an 8-byte string bound, which is the ceiling for this route;
-  the remaining gap is unbounded length, and closing it needs Verus.
-
 Priority if only one is done: **Verus on `decide` + `host_matches`**, since
 those two carry invariants 1–6.

@@ -18,7 +18,7 @@ impl NetworkGuard {
         match &self.policy {
             NetworkPolicy::Full => Ok(()),
             NetworkPolicy::LocalhostOnly => {
-                if host == "localhost" || host == "127.0.0.1" {
+                if is_loopback(&host) {
                     Ok(())
                 } else {
                     Err(NetworkError::Blocked(format!(
@@ -57,9 +57,33 @@ fn host_of(destination: &str) -> String {
         .rsplit_once('@')
         .map(|(_, rest)| rest)
         .unwrap_or(authority);
+    // Bracketed IPv6 literals: the port separator after ']' must not be
+    // confused with the colons INSIDE the literal.
+    if host.starts_with('[') {
+        if let Some(end) = host.find(']') {
+            return host[..=end].to_lowercase();
+        }
+        return host.to_lowercase();
+    }
     // Drop the port (hostname / IPv4 case).
     let host = host.rsplit_once(':').map(|(h, _)| h).unwrap_or(host);
     host.to_lowercase()
+}
+
+/// True for any loopback host: `localhost`, 127.0.0.0/8, or ::1 (possibly
+/// still bracketed — host_of keeps the `[` on IPv6 literals).
+fn is_loopback(host: &str) -> bool {
+    let host = host.trim_start_matches('[').trim_end_matches(']');
+    if host == "localhost" || host == "::1" {
+        return true;
+    }
+    if let Some(rest) = host.strip_prefix("127.") {
+        return !rest.is_empty()
+            && rest
+                .split('.')
+                .all(|p| p.len() <= 3 && p.bytes().all(|b| b.is_ascii_digit()));
+    }
+    false
 }
 
 /// `host` equals `allowed`, or is a subdomain of it (`host` ends with `.allowed`).
@@ -67,6 +91,15 @@ fn host_matches(host: &str, allowed: &str) -> bool {
     let allowed = allowed.trim().to_lowercase();
     if allowed.is_empty() {
         return false;
+    }
+    // Exact match only for bracketed IPv6 literals — no subdomain logic.
+    if host.starts_with('[') {
+        return host == allowed;
+    }
+    if let Some(suffix) = allowed.strip_prefix("*.") {
+        // Wildcard: allow the suffix domain itself and any subdomain.
+        let base = suffix.trim().to_lowercase();
+        return !base.is_empty() && (host == base || host.ends_with(&format!(".{base}")));
     }
     host == allowed || host.ends_with(&format!(".{allowed}"))
 }

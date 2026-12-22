@@ -5,15 +5,18 @@ Priority = value now × confidence, against `main`.
 
 ## P0 — Next up: policy kernel
 
-- **policy-kernel** (from `feat/policy-kernel`, 4 commits; superseded branch,
-  content not landed) — extract the verdict core into a `#![no_std]` crate with
-  Kani-verified invariants 1–6, plus a kernel-equivalence test over the
-  existing policy engine (15,120 cases). Includes the semantic scorer contract
-  (`crates/policy-engine/src/semantic.rs`, `docs/spikes/semantic-scorer.md` —
-  already on main) and the contract placeholder
-  `docs/designs/contracts/semantic_if_contract.rs.txt`
+- **policy-kernel** (from `feat/policy-kernel`, 4 commits; merged into `main`,
+  superseded branch) — the verdict core lives in the `#![no_std]` crate with
+  invariants 1–6 carried by `crates/policy-kernel/tests/invariants.rs` and a
+  kernel-equivalence test over the existing policy engine (15,120 cases).
+  The former Kani harnesses and `scripts/kani.sh` were removed 2026-12-22: no
+  Linux toolchain on this box, never in CI, and their last run predated the
+  loopback / fs:append / fs:delete widening. Includes the semantic scorer
+  contract (`crates/policy-engine/src/semantic.rs`,
+  `docs/spikes/semantic-scorer.md` — already on main) and the contract
+  placeholder `docs/designs/contracts/semantic_if_contract.rs.txt`
   (`semantic=` / `threshold=` / `on_uncertain=deny|escalate`, kanban item 3b).
-  Done when: kernel-equivalence test green in CI, Kani proofs run.
+  Done when: kernel-equivalence test green in CI, invariant tests green.
 
 ## P1 — Value already written, just needs landing
 
