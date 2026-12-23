@@ -14,7 +14,9 @@
 - `tool-protocol`: Tool trait and definitions.
 - `policy-engine`: Permission evaluation (serde decoding + `Reason` rendering).
 - `policy-kernel`: The verdict function itself — `no_std`, zero dependencies, no
-  unsafe, so it can be formally verified. See `docs/policy-kernel.md`.
+  unsafe, shaped so a verifier can consume it. No proof is machine-checked:
+  invariants rest on `tests/invariants.rs` + `kernel_equivalence.rs`.
+  See `docs/policy-kernel.md`.
 - `network-control`: Network policy enforcement.
 - `fs-guard`: Filesystem path validation.
 

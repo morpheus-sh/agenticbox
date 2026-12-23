@@ -5,6 +5,17 @@ All notable changes to AgenticBox are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed
+
+- **Policy kernel guardrail widening** — `fs:append` and `fs:delete` now mirror `fs:write`; `LocalhostOnly` allows all of loopback (`127.x.y.z`, `::1`, bracketed or bare); `host_of` keeps bracketed IPv6 literals; `host_matches` supports `*.` entries for apex + subdomains. `network-control` applies the same rules, and `policy-engine` renders the refused host / action into deny messages.
+- **Docs** — `docs/policy-kernel.md` split into the kernel spec plus a "Verification status" section; README, ARCHITECTURE and kanban AB-1 aligned.
+
+### Removed
+
+- **Kani harnesses** (`crates/policy-kernel/src/kani_proofs.rs`, `scripts/kani.sh`) — needed a Linux/WSL toolchain absent on the dev box, never wired into CI, and their last run predated the loopback / fs:append / fs:delete widening. Invariants 1–6 remain covered by `crates/policy-kernel/tests/invariants.rs` and the `kernel_equivalence.rs` differential matrix.
+
 ## [0.2.0] — 2026-07-13
 
 ### Added

@@ -81,7 +81,7 @@ Read the feature table in [`README.md`](./README.md) — it has ✅/⚠️/❌ f
 
 ### Testing
 
-**Current state:** 137+ Rust tests + 13 Python tests across all crates. All pass. Every new feature should include tests. Priority order:
+**Current state:** 196 Rust tests + 13 Python tests across all crates. All pass. Every new feature should include tests. Priority order:
 1. Unit tests for `policy-engine`, `fs-guard`, `network-control` (pure logic, no external deps) — ✅ done (20 + 12 + 10)
 2. Integration tests for `sandbox-core` (container lifecycle) — ✅ done
 3. CLI tests with mock daemon — ✅ done (12 integration tests)
