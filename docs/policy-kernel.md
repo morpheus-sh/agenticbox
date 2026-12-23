@@ -46,44 +46,32 @@ Public surface:
 
 ## Invariants
 
-Stated here as the properties a proof must discharge, and as the tests that try
-to disprove them today (`crates/policy-kernel/tests/invariants.rs`).
+Stated here as properties the kernel must hold, and the tests that try to
+disprove them today (`crates/policy-kernel/tests/invariants.rs`).
 
 1. **Totality.** `decide` terminates and returns for every input; it cannot
-   panic. *Test:* `verdict_is_always_consistent` over the full grid. *Proof:*
-   `proof_decide_is_total_and_consistent` (bounded).
+   panic. *Test:* `verdict_is_always_consistent` over the full grid.
 2. **Verdict discipline.** `v.allow ⟺ v.reason = None`. *Test:*
-   `verdict_is_always_consistent`, `allow_never_carries_a_reason`. *Proof:*
-   `proof_decide_is_total_and_consistent` (bounded).
+   `verdict_is_always_consistent`, `allow_never_carries_a_reason`.
 3. **Monotonicity.** With `w ⊑ s` ("`w` no stronger than `s`"), `allow(w) ⇒
    allow(s)`. Ordering: `Deny < ReadOnly < ReadWrite`; `false < true`;
    `Offline ⊑ everything`, `Allowlist(A) ⊑ Allowlist(B)` iff `A ⊆ B`, and
    `LocalhostOnly ⊑ Allowlist(B)` iff `B` covers every loopback literal
    (`localhost`, `127.0.0.1`, `[::1]`); `everything ⊑ Full`.
-   *Test:* `allow_is_monotone_under_strengthening`. *Proof:* filesystem arm
-   `proof_fs_allow_is_monotone`; network arm composed from
-   `proof_offline_never_allows`, `proof_localhost_is_exact` + the two literal
-   harnesses, and `proof_full_always_allows` — see "Bounded model checking"
-   for why it is composed rather than stated once. Note the network grant is
+   *Test:* `allow_is_monotone_under_strengthening`. Note the network grant is
    **not** a total order — ranking `LocalhostOnly < Allowlist` is false, since
    an empty allowlist denies more than `LocalhostOnly`. The relation is
    spelled out in the test for exactly that reason.
 4. **Allowlist containment.** `decide(NetworkOutbound, Allowlist(L), r).allow ⇒
    ∃ e ∈ L. host_matches(host_of(r), e) ∧ e ≠ ""`. *Test:*
    `allowlist_allow_has_a_witness`, with an independent suffix-matching oracle.
-   *Proof:* `proof_network_allow_has_a_witness` (bounded, single concrete
-   entry).
 5. **Loopback exactness.** Under `LocalhostOnly`, allow ⟺ host is `localhost`,
    any `127.x.y.z`, or `::1` (ASCII-case-insensitive; bracketed IPv6 literals
    match exactly only). No subdomains, no lookalikes. *Test:*
-   `localhost_only_is_exact`. *Proof:* `proof_localhost_is_exact` (deny
-   direction, all strings ≤ 8 bytes) plus
-   `proof_localhost_literal_is_case_insensitive` and
-   `proof_loopback_literal_is_accepted` (allow direction).
+   `localhost_only_is_exact`.
 6. **Deny-unknown.** An action string that does not parse is denied. There is
    no wildcard, no prefix match, no default-allow arm. *Test:*
-   `unknown_actions_deny`, plus the differential matrix. *Proof:*
-   `proof_only_known_actions_parse` (bounded).
+   `unknown_actions_deny`, plus the differential matrix.
 7. **Adapter refinement.** `PolicyEngine::evaluate` agrees with the frozen
    pre-refactor implementation on every point of a >10,000-case matrix
    (actions × resources × permission sets). *Test:*
