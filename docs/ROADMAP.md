@@ -43,6 +43,10 @@ Priority = value now × confidence, against `main`.
   wired. **Design note:** this was the pi-style plugin idea; it never married
   with `agent-modules` (deny-only hooks). Decide: does a tool-plugin layer
   still belong, or does `agent-modules` + policy-engine cover it?
+- **Sandbox the gufo inference server** (kanban AB-15) — the Strix lane `:8080`
+  (gufo, Qwen4-35B-A3B) still runs as a host process. Move it inside an
+  AgenticBox podman GPU sandbox with the same hardened boundary as the basalt
+  lane; separate item from the merged Podman CDI GPU sandbox (`ca730e3`).
 
 ## P3 — Content and verticals (mostly already on main)
 

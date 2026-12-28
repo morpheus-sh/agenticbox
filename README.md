@@ -278,6 +278,20 @@ See [`docs/agents.md`](docs/agents.md) for the full agent manifest reference.
 
 **No daemon required for `run`.** The CLI talks directly to your container runtime via [bollard](https://github.com/fussybeaver/bollard-rust). Docker and Podman are both supported (auto-detected). Set `AGENTICBOX_CONTAINER_SOCKET=/path/to/socket` to override.
 
+**Hardened by default.** Every sandbox is created read-only with `--cap-drop=ALL`, `no-new-privileges`, a non-root user (`65532:65532`), and a pids limit. Resource caps default to 1 GiB / 2 CPUs and are overridden per run with `--memory <MiB>` and `--cpus <n>`:
+
+```bash
+# Hardened, offline, GPU-enabled inference sandbox (Podman + CDI)
+agenticbox run --memory 16384 --cpus 4 \
+  --gpu nvidia.com/gpu=all --network none --fs readonly \
+  --image localhost/basalt-qwen4:0.10.0 -- \
+  /opt/basalt/bin/basalt serve /models/Qwen4-35B-A3B-NVFP4.basalt --port 19081
+```
+
+`--gpu` takes a CDI device name and requires the **Podman** runtime (CDI resolution happens in the `podman` CLI; the Docker API path cannot resolve device names and exits with an error). On WSL2 the host driver directory and CUDA toolkit are bind-mounted read-only so `libcuda` can reach `/dev/dxg`.
+
+**Verify your weights first.** `--model /path/to/weights.basalt` checks the file against `/path/to/weights.basalt.sha256` before the sandbox starts and refuses on a mismatch or a missing manifest (override the missing-manifest case only with `AGENTICBOX_ALLOW_UNVERIFIED_MODEL=1`). A read-only bind is not a trust boundary.
+
 The daemon is only needed for persistent, background sessions (`agenticbox deploy`).
 
 ---
