@@ -28,6 +28,10 @@ pub struct SandboxConfig {
     /// Container user (`Config.user`). Defaults to `SANDBOX_USER` (non-root).
     #[serde(default)]
     pub user: Option<String>,
+    /// Request a GPU via the NVIDIA container runtime / CDI
+    /// (e.g. `nvidia.com/gpu=all`). None = no GPU device access at all.
+    #[serde(default)]
+    pub gpu: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -138,6 +142,9 @@ impl SandboxHandle {
         if let Some(msg) = wait_stream.next().await {
             match msg {
                 Ok(resp) => Ok(resp.status_code),
+                // bollard turns a non-zero exit into a wait error carrying the
+                // code; that is the container's exit status, not a failure.
+                Err(bollard::errors::Error::DockerContainerWaitError { code, .. }) => Ok(code),
                 Err(e) => Err(anyhow::anyhow!("Wait failed: {:?}", e)),
             }
         } else {
@@ -444,6 +451,10 @@ impl SandboxManager {
 /// Pure builder for the container spec of a sandbox. Kept free of Docker so
 /// the hardening posture (capabilities dropped, read-only rootfs, pids limit,
 /// non-root user) is unit-testable without a daemon.
+///
+/// `podman_hardening_flags` below mirrors this builder for the CLI path and a
+/// test asserts the two agree — if you change a hardening knob here, change it
+/// there too.
 pub fn container_config(config: &SandboxConfig) -> Config<String> {
         let host_config = HostConfig {
             mounts: Some(
@@ -471,10 +482,40 @@ pub fn container_config(config: &SandboxConfig) -> Config<String> {
             privileged: Some(false),
             security_opt: Some(vec![
                 "no-new-privileges:true".to_string(),
-                "seccomp=default".to_string(),
+                // "seccomp=default" is not valid for the Docker API: the value
+                // must be a JSON profile, not a name. Omit it and let the
+                // daemon apply its default seccomp profile.
             ]),
             readonly_rootfs: Some(true),
             pids_limit: Some(SANDBOX_PIDS_LIMIT),
+            // GPU device request, when the caller asked for one. `gpu` holds a
+            // fully-qualified CDI device name (e.g. `nvidia.com/gpu=all`):
+            // driver = everything before '=', device_ids = everything after.
+            // No request means the container cannot see the GPU at all.
+            //
+            // Docker honours `DeviceRequests`. Podman's Docker-compatible API
+            // ignores it, and Podman rejects a CDI name in `Devices`
+            // (`stat nvidia.com/gpu=all: no such file`). A `/dev/dxg` device
+            // mapping alone makes the node appear but NVML cannot open the
+            // driver through it, so Podman needs CDI resolution (only the
+            // `podman` CLI does that). The CLI therefore takes a separate
+            // path for GPU requests; this field stays for Docker.
+            //
+            // `gpu` is kept verbatim as a single device id: a CDI name is not
+            // a driver + id pair, and splitting it on `=` produced
+            // driver="nvidia.com/gpu", device_ids=["nvidia.com/gpu"] and
+            // capabilities=[["all"]], which Docker does not recognise. Emit the
+            // name as the id and leave driver/capabilities unset so the daemon
+            // resolves it as-is.
+            device_requests: config
+                .gpu
+                .as_ref()
+                .map(|cdi| {
+                    vec![bollard::models::DeviceRequest {
+                        device_ids: Some(vec![cdi.clone()]),
+                        ..Default::default()
+                    }]
+                }),
             ..Default::default()
         };
 
@@ -497,6 +538,37 @@ pub fn container_config(config: &SandboxConfig) -> Config<String> {
         }
 }
 
+/// Flags the `podman` CLI needs to reproduce the hardening that
+/// `container_config` expresses as a HostConfig — for the GPU path, where CDI
+/// resolution only happens in the CLI. Derived from the same `SandboxConfig`
+/// so the two paths cannot drift.
+pub fn podman_hardening_flags(config: &SandboxConfig) -> Vec<String> {
+    let mut flags = vec![
+        "--read-only".to_string(),
+        "--cap-drop=ALL".to_string(),
+        "--security-opt=no-new-privileges".to_string(),
+        "--pids-limit".to_string(),
+        SANDBOX_PIDS_LIMIT.to_string(),
+        "--network".to_string(),
+        config.network_mode.clone(),
+        "--user".to_string(),
+        config.user.clone().unwrap_or_else(|| SANDBOX_USER.to_string()),
+    ];
+    if let Some(mem_mb) = config.resources.memory_mb {
+        flags.push("--memory".to_string());
+        flags.push(format!("{}m", mem_mb));
+    }
+    if let Some(cpus) = config.resources.cpu_count {
+        flags.push("--cpus".to_string());
+        flags.push(cpus.to_string());
+    }
+    if let Some(workdir) = &config.working_dir {
+        flags.push("--workdir".to_string());
+        flags.push(workdir.clone());
+    }
+    flags
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -515,6 +587,7 @@ mod tests {
             network_mode: "none".into(),
             working_dir: Some("/workspace".into()),
             user: user.map(str::to_string),
+            gpu: None,
         }
     }
 
@@ -531,7 +604,9 @@ mod tests {
         let hc = container_config(&config(None)).host_config.unwrap();
         let opts = hc.security_opt.unwrap();
         assert!(opts.iter().any(|o| o.starts_with("no-new-privileges")));
-        assert!(opts.iter().any(|o| o.starts_with("seccomp=")));
+        // Default seccomp comes from the daemon; we never pass a literal
+        // "seccomp=default" (the Docker API rejects non-JSON seccomp values).
+        assert!(!opts.iter().any(|o| o == "seccomp=default"));
     }
 
     #[test]
@@ -570,5 +645,81 @@ mod tests {
         assert_eq!(c.image, Some("agenticbox/sandbox:latest".into()));
         assert_eq!(c.cmd, Some(vec!["sleep".into(), "60".into()]));
         assert_eq!(c.working_dir, Some("/workspace".into()));
+    }
+
+    #[test]
+    fn no_gpu_request_means_no_device_requests() {
+        let hc = container_config(&config(None)).host_config.unwrap();
+        assert!(hc.device_requests.is_none());
+    }
+
+    #[test]
+    fn gpu_request_becomes_cdi_device_request() {
+        let mut cfg = config(None);
+        cfg.gpu = Some("nvidia.com/gpu=all".into());
+        let hc = container_config(&cfg).host_config.unwrap();
+        let reqs = hc.device_requests.expect("device request emitted");
+        assert_eq!(reqs.len(), 1);
+        let ids = reqs[0].device_ids.as_ref().unwrap();
+        assert_eq!(ids, &vec!["nvidia.com/gpu=all".to_string()]);
+        // The /dev/dxg mapping was removed: it never reaches NVML on Podman.
+        assert!(hc.devices.is_none());
+    }
+
+    #[test]
+    fn podman_hardening_flags_match_the_api_host_config() {
+        let cfg = config(None);
+        let hc = container_config(&cfg).host_config.unwrap();
+        let flags = podman_hardening_flags(&cfg);
+
+        // Every hardening knob the API path sets has a CLI equivalent.
+        if hc.readonly_rootfs == Some(true) {
+            assert!(flags.iter().any(|f| f == "--read-only"));
+        }
+        assert_eq!(
+            hc.cap_drop,
+            Some(vec!["ALL".to_string()]),
+            "cap drop is mirrored as --cap-drop=ALL below"
+        );
+        assert!(flags.iter().any(|f| f == "--cap-drop=ALL"));
+        assert!(hc
+            .security_opt
+            .unwrap()
+            .iter()
+            .any(|o| o.starts_with("no-new-privileges")));
+        assert!(flags.iter().any(|f| f == "--security-opt=no-new-privileges"));
+        assert!(flags.contains(&"--pids-limit".to_string()));
+        assert!(flags.contains(&hc.pids_limit.unwrap().to_string()));
+        let network = hc.network_mode.unwrap();
+        let net_idx = flags.iter().position(|f| f == "--network").unwrap();
+        assert_eq!(flags[net_idx + 1], network);
+        let mem_idx = flags.iter().position(|f| f == "--memory").unwrap();
+        assert_eq!(
+            flags[mem_idx + 1],
+            format!("{}m", hc.memory.unwrap() / (1024 * 1024))
+        );
+        let cpus_idx = flags.iter().position(|f| f == "--cpus").unwrap();
+        assert_eq!(flags[cpus_idx + 1], hc.cpu_count.unwrap().to_string());
+        let wd_idx = flags.iter().position(|f| f == "--workdir").unwrap();
+        assert_eq!(flags[wd_idx + 1], cfg.working_dir.clone().unwrap());
+        let user_idx = flags.iter().position(|f| f == "--user").unwrap();
+        assert_eq!(flags[user_idx + 1], SANDBOX_USER);
+    }
+
+    #[test]
+    fn podman_hardening_flags_follow_the_config() {
+        let mut cfg = config(None);
+        cfg.user = Some("1000:1000".into());
+        cfg.resources = SandboxResources {
+            memory_mb: Some(4096),
+            cpu_count: Some(4),
+        };
+        let flags = podman_hardening_flags(&cfg);
+        let user_idx = flags.iter().position(|f| f == "--user").unwrap();
+        assert_eq!(flags[user_idx + 1], "1000:1000");
+        let mem_idx = flags.iter().position(|f| f == "--memory").unwrap();
+        assert_eq!(flags[mem_idx + 1], "4096m");
+        let cpus_idx = flags.iter().position(|f| f == "--cpus").unwrap();
+        assert_eq!(flags[cpus_idx + 1], "4");
     }
 }

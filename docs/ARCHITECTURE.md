@@ -8,7 +8,7 @@
 
 ## Crates
 
-- `sandbox-core`: Container runtime integration via bollard (Docker API compatible with Rancher Desktop).
+- `sandbox-core`: Container runtime integration via bollard (Docker-API-compatible, e.g. Rancher Desktop) plus auto-detected **Podman**. Every sandbox is created read-only with `--cap-drop=ALL`, `no-new-privileges`, non-root `65532:65532`, a pids limit and resource caps (`--memory` / `--cpus`); `podman_hardening_flags()` mirrors the bollard `container_config()` builder so the API path and the Podman CLI path emit the same lockdown. GPU passthrough uses Podman CDI device names (`--gpu nvidia.com/gpu=all`).
 - `session-manager`: SQLite-backed session storage.
 - `model-router`: Unified model provider trait + OpenAI adapter.
 - `tool-protocol`: Tool trait and definitions.

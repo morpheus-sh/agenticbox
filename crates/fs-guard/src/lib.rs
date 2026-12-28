@@ -22,11 +22,14 @@ impl FsGuard {
 
     pub fn resolve(&self, path: &str) -> Result<PathBuf, FsGuardError> {
         let raw = Path::new(path);
+        // Relative paths are anchored at the first allowed root. Normalize the
+        // join *lexically first* so `root.join("../etc/passwd")` collapses to
+        // `/etc/passwd` before any canonicalization runs (the join alone still
+        // starts with the root and would pass the prefix check).
         let candidate = if raw.is_absolute() {
-            raw.to_path_buf()
+            normalize(raw)
         } else if let Some(root) = self.allowed_roots.first() {
-            let joined = root.join(raw);
-            joined.canonicalize().unwrap_or(joined)
+            normalize(&root.join(raw))
         } else {
             warn!("Filesystem access denied for path: {path}");
             return Err(FsGuardError::Escaped(path.to_string()));
@@ -62,17 +65,28 @@ fn canonicalize_or_ancestor(path: &Path) -> PathBuf {
         return canon;
     }
     let mut ancestor = path;
-    let mut tail: Vec<&std::ffi::OsStr> = Vec::new();
+    let mut tail: Vec<std::ffi::OsString> = Vec::new();
     while let Some(parent) = ancestor.parent() {
         if let Some(name) = ancestor.file_name() {
-            tail.push(name);
+            tail.push(name.to_os_string());
         }
         ancestor = parent;
         if let Ok(canon) = ancestor.canonicalize() {
             let mut out = canon;
+            // Walk the missing tail in order and normalize as we go, so a
+            // `..` in the tail cancels against the canonical ancestor instead
+            // of being pushed blindly onto it (which would defeat traversal
+            // checks when the tail contains a parent reference).
             for seg in tail.iter().rev() {
-                out.push(seg);
+                if seg == ".." {
+                    out.pop();
+                } else if seg != "." {
+                    out.push(seg);
+                }
             }
+            // The tail walk above handles `..` against the canonical ancestor,
+            // but the joined result must be re-normalized too: `//` style
+            // duplicates and any `..` that survives are collapsed here.
             return normalize(&out);
         }
         if parent.as_os_str().is_empty() {
@@ -219,11 +233,20 @@ mod tests {
     #[test]
     fn block_path_traversal_attempt() {
         let g = guard();
+        // Escape via `..` must be blocked even for paths that do not exist.
+        // Two shapes, both platform-agnostic:
+        //   * absolute: `<root>/../etc/passwd`
+        //   * relative: `../etc/passwd`
         let ws = workspace();
-        // workspace/../etc/passwd must NOT pass: `..` is now normalized away.
         let traversal = format!("{}/../etc/passwd", ws.display());
-        let result = g.resolve(&traversal);
-        assert!(result.is_err(), "path traversal via .. must be blocked");
+        assert!(
+            g.resolve(&traversal).is_err(),
+            "absolute traversal must be blocked"
+        );
+        assert!(
+            g.resolve("../etc/passwd").is_err(),
+            "relative traversal must be blocked"
+        );
     }
 
     #[test]

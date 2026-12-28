@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Hardened sandbox runtime (Podman + CDI GPU)** — every `agenticbox run` sandbox is read-only with `--cap-drop=ALL`, `no-new-privileges`, user `65532:65532`, and a pids limit. New `--memory <MiB>` / `--cpus <n>` flags override the 1 GiB / 2 CPU defaults; `--gpu <cdi-name>` (e.g. `nvidia.com/gpu=all`) passes the GPU through the Podman CLI via CDI and requires Podman (the Docker API path refuses with a clear error). New `--image`, `--mount src:tgt[:ro]`. GPU runs are launched with `-d`, their container id is written to the audit log, and the container is removed on exit or mid-run failure. On WSL2 the driver dir and CUDA toolkit are bind-mounted read-only; no `nvidia-smi` host-file bind.
+- **Model checksum gate** — `agenticbox run --model <path>` verifies the weights against `<path>.sha256` before the sandbox starts and fails closed on a mismatch or missing manifest (`AGENTICBOX_ALLOW_UNVERIFIED_MODEL=1` downgrades a missing manifest to a warning).
+
 ### Changed
 
 - **Policy kernel guardrail widening** — `fs:append` and `fs:delete` now mirror `fs:write`; `LocalhostOnly` allows all of loopback (`127.x.y.z`, `::1`, bracketed or bare); `host_of` keeps bracketed IPv6 literals; `host_matches` supports `*.` entries for apex + subdomains. `network-control` applies the same rules, and `policy-engine` renders the refused host / action into deny messages.

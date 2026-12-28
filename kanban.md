@@ -180,3 +180,16 @@ AgenticBox gives AI agents real power — terminal, filesystem, browser, network
 - [ ] AB-9 bake-off rerun on the same snapshot/HEAD: strix gufo :8080, RTX basalt, Muse :8091 pure-VRAM — all three hard tasks each
 - [ ] Comparison table (pass/fail, failed test names, tokens/wall/tps) written to WORKHORSES.md; verdict on Muse as workhorse vs side lane
 **Lang:** Bench + Rust.
+
+---
+
+### AB-15 (P1) — run the gufo inference server inside an AgenticBox sandbox
+**What:** The Strix lane `:8080` (gufo, Qwen4-35B-A3B, 131k ctx, vision) is currently a **host process** (`gufo.exe`). Per the standing rule "never run executables from unvetted sources on the host", the gufo server must be launched inside an AgenticBox sandbox with the same hardened boundary as the basalt lane (read-only rootfs, `--cap-drop=ALL`, `no-new-privileges`, `--pids-limit`, `--memory`, `--cpus`, `--network none` or a port-published filtered net, non-root user), not on bare Windows/WSL. Separate AGX item — do **not** fold into the basalt sandbox work (that lane's item is the Podman CDI GPU sandbox already merged as `ca730e3`).
+**Done when:**
+- [ ] Probe: does gufo run under the podman GPU sandbox (CDI `nvidia.com/gpu=all`) with the model available — record image, mounts, flags, port mapping (must use a non-8080 host port, e.g. `19083`, to avoid clobbering the live `:8080` lane)
+- [ ] Hardened `agenticbox run --gpu nvidia.com/gpu=all` invocation scripted (same flag set as the basalt lane), container `memory.max`/`pids`/`CapEff=0` verified
+- [ ] Matched tps pair host gufo vs sandboxed gufo (same config) recorded; `:8080` untouched throughout
+- [ ] Hermes delegation wiring switched from `http://127.0.0.1:8080/v1` to the sandboxed port once verified
+- [ ] Docs: note in `docs/ROADMAP.md` + kanban; threat model line for the inference server
+**Refs:** `gufo.exe` PID 19620 (`:8080`, `Qwen4-35B-A3B`, ctx 131072, text+image); sandbox run command for basalt (`localhost/basalt-qwen4:0.10.0`, port `19081`); `apps/cli/src/main.rs` `run_podman_gpu_cli`; scratch `agx_verify_final.sh`.
+**Lang:** Rust + Ops.

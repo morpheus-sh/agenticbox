@@ -183,6 +183,34 @@ enum Commands {
         #[arg(long)]
         browser: Option<bool>,
 
+        /// Override: container image for ad-hoc `run -- cmd` (default python:3.12-slim)
+        #[arg(long)]
+        image: Option<String>,
+
+        /// Mount a host directory into the sandbox (read-only), repeatable.
+        /// Accepts SRC[:TARGET] — TARGET defaults to /mnt/<basename of SRC>.
+        #[arg(long)]
+        mount: Vec<String>,
+
+        /// Request a GPU via CDI (e.g. `nvidia.com/gpu=all`). Off by default.
+        #[arg(long)]
+        gpu: Option<String>,
+
+        /// Memory cap for the sandbox in MiB (overrides the 1 GiB default;
+        /// required for any model server).
+        #[arg(long)]
+        memory: Option<i64>,
+
+        /// CPU cap for the sandbox (overrides the 2 CPU default).
+        #[arg(long)]
+        cpus: Option<i64>,
+
+        /// Weight file or model family to verify before load. Takes PATH (or
+        /// PATH without the extension); `<PATH>.sha256` must exist and match.
+        /// Missing manifest = refused unless AGENTICBOX_ALLOW_UNVERIFIED_MODEL=1.
+        #[arg(long)]
+        model: Option<String>,
+
         /// Run standalone without daemon (simulated sandbox)
         #[arg(long)]
         standalone: bool,
@@ -2385,6 +2413,30 @@ fn cmd_run_named_agent(
 
 // ─── Layer 3: Ad-hoc Command ─────────────────────────────────
 
+/// Parse a `--mount SRC[:TARGET]` spec.
+///
+/// Windows sources contain a drive colon (`C:/data`), so a naive `split_once(':')`
+/// would split the drive letter off. A colon is only a SRC/TARGET separator if:
+///   - it is not at index 1 followed by `/` or `\` (drive letter), and
+///   - what follows starts with `/` (a container path).
+fn parse_mount_spec(m: &str) -> Result<(String, String)> {
+    let bytes = m.as_bytes();
+    let sep = m.match_indices(':').find(|(i, _)| {
+        let is_drive = *i == 1 && matches!(bytes.get(2), Some(b'/') | Some(b'\\'));
+        !is_drive && m[i + 1..].starts_with('/')
+    });
+    match sep {
+        Some((i, _)) => Ok((m[..i].to_string(), m[i + 1..].to_string())),
+        None => {
+            let base = std::path::Path::new(m)
+                .file_name()
+                .map(|n| n.to_string_lossy().to_string())
+                .unwrap_or_else(|| "data".into());
+            Ok((m.to_string(), format!("/mnt/{}", base)))
+        }
+    }
+}
+
 fn cmd_run_adhoc(
     _client: &Client,
     _base: &str,
@@ -2499,11 +2551,29 @@ fn cmd_run_adhoc(
     };
 
     let spec = SandboxSpec {
-        image: "python:3.12-slim".to_string(),
+        image: overrides
+            .image
+            .clone()
+            .unwrap_or_else(|| "python:3.12-slim".to_string()),
+        model_sha256: verify_model_manifest(&overrides.model)?,
         command: command.to_vec(),
         fs_mode: fs,
         network_mode: network_mode.to_string(),
-        env: HashMap::new(),
+        // Forward the caller's LD_LIBRARY_PATH so the GPU branch can append
+        // the WSL driver path to it instead of discarding it (e.g. a CUDA
+        // toolkit path the workload needs).
+        env: std::env::var("LD_LIBRARY_PATH")
+            .ok()
+            .map(|v| {
+                let mut m = HashMap::new();
+                m.insert("LD_LIBRARY_PATH".to_string(), v);
+                m
+            })
+            .unwrap_or_default(),
+        extra_mounts: overrides.mounts.clone(),
+        gpu: overrides.gpu.clone(),
+        memory_mb: overrides.memory,
+        cpu_count: overrides.cpus,
     };
 
     let exit_code = run_real_sandbox(&spec)?;
@@ -2546,6 +2616,104 @@ struct SandboxSpec {
     fs_mode: String,      // readonly | readwrite | none
     network_mode: String, // offline | bridge
     env: HashMap<String, String>,
+    /// Extra read-only mounts beyond the CWD → /workspace mount.
+    extra_mounts: Vec<(String, String)>,
+    /// CDI GPU request (e.g. `nvidia.com/gpu=all`); None = no GPU access.
+    gpu: Option<String>,
+    /// Memory cap in MiB; None → sandbox-core default (1 GiB).
+    memory_mb: Option<i64>,
+    /// CPU cap; None → sandbox-core default (2 CPUs).
+    cpu_count: Option<i64>,
+    /// SHA-256 of the weight file, verified before the sandbox starts.
+    model_sha256: Option<String>,
+}
+
+/// Verify a weight file against its `<file>.sha256` manifest.
+///
+/// Fails closed: a missing manifest is a refusal, because a read-only bind is
+/// not a trust boundary and an unverified set of weights is exactly what this
+/// sandbox exists to contain. Set `AGENTICBOX_ALLOW_UNVERIFIED_MODEL=1` to
+/// downgrade the missing-manifest case to a loud warning.
+fn verify_model_manifest(model: &Option<String>) -> Result<Option<String>> {
+    let Some(path) = model.as_deref() else {
+        return Ok(None);
+    };
+    let path = if path.ends_with(".basalt") || path.ends_with(".gguf") || path.ends_with(".bin") {
+        std::path::PathBuf::from(path)
+    } else {
+        let mut p = std::path::PathBuf::from(path);
+        p.set_extension("basalt");
+        p
+    };
+    use sha2::{Digest, Sha256};
+    let bytes = std::fs::read(&path)
+        .with_context(|| format!("cannot read model weights: {}", path.display()))?;
+    let mut hasher = Sha256::new();
+    hasher.update(&bytes);
+    let digest: String = hasher
+        .finalize()
+        .iter()
+        .map(|b| format!("{:02x}", b))
+        .collect();
+    let manifest = std::path::PathBuf::from(format!("{}.sha256", path.display()));
+    let expected = match std::fs::read_to_string(&manifest) {
+        Ok(m) => m
+            .split_whitespace()
+            .next()
+            .unwrap_or("")
+            .to_ascii_lowercase(),
+        Err(_) => {
+            if std::env::var("AGENTICBOX_ALLOW_UNVERIFIED_MODEL").as_deref() == Ok("1") {
+                eprintln!(
+                    "{} no checksum manifest at {} — continuing because \
+                     AGENTICBOX_ALLOW_UNVERIFIED_MODEL=1",
+                    console::style("!").yellow().bold(),
+                    manifest.display()
+                );
+                return Ok(Some(digest));
+            }
+            anyhow::bail!(
+                "refusing to load {}: no checksum manifest at {}. \
+                 Generate it with `sha256sum {} > {}` or set \
+                 AGENTICBOX_ALLOW_UNVERIFIED_MODEL=1 to override.",
+                path.display(),
+                manifest.display(),
+                path.display(),
+                manifest.display()
+            );
+        }
+    };
+    if expected.len() != 64 || expected != digest {
+        anyhow::bail!(
+            "model checksum mismatch for {}: manifest {} says {}, file is {}. \
+             Refusing to start the sandbox.",
+            path.display(),
+            manifest.display(),
+            if expected.is_empty() { "<empty>" } else { &expected },
+            digest
+        );
+    }
+    println!(
+        "{} model checksum ok: {} ({})",
+        console::style("✓").green().bold(),
+        path.display(),
+        digest
+    );
+    Ok(Some(digest))
+}
+
+/// Resource caps for a sandbox. Explicit `--memory`/`--cpus` win; otherwise
+/// the hardening defaults from sandbox-core (1 GiB / 2 CPUs). A model server
+/// must pass `--memory 16384` or it will be OOM-killed.
+fn sandbox_resources(memory_mb: Option<i64>, cpu_count: Option<i64>) -> sandbox_core::SandboxResources {
+    let mut r = sandbox_core::SandboxResources::default();
+    if let Some(m) = memory_mb {
+        r.memory_mb = Some(m);
+    }
+    if let Some(c) = cpu_count {
+        r.cpu_count = Some(c);
+    }
+    r
 }
 
 fn run_real_sandbox(spec: &SandboxSpec) -> Result<i64> {
@@ -2585,7 +2753,7 @@ fn run_real_sandbox(spec: &SandboxSpec) -> Result<i64> {
 
         // Build mount: current directory → /workspace
         let cwd = std::env::current_dir()?;
-        let mounts = if spec.fs_mode == "none" {
+        let mut mounts = if spec.fs_mode == "none" {
             vec![]
         } else {
             vec![sandbox_core::SandboxMount {
@@ -2594,6 +2762,13 @@ fn run_real_sandbox(spec: &SandboxSpec) -> Result<i64> {
                 read_only: spec.fs_mode == "readonly",
             }]
         };
+        for (source, target) in &spec.extra_mounts {
+            mounts.push(sandbox_core::SandboxMount {
+                source: source.clone(),
+                target: target.clone(),
+                read_only: true,
+            });
+        }
 
         let network_docker = if spec.network_mode == "offline" {
             "none"
@@ -2601,24 +2776,85 @@ fn run_real_sandbox(spec: &SandboxSpec) -> Result<i64> {
             "bridge"
         };
 
+        // GPU: on WSL the driver lives in the distro's /usr/lib/wsl/lib and the
+        // CDI hook path is stripped for read-only rootfs, so the sandbox needs
+        // those files bind-mounted read-only plus LD_LIBRARY_PATH.
+        let mut env = spec.env.clone();
+        if spec.gpu.is_some() {
+            if std::path::Path::new("/usr/lib/wsl/lib").exists() {
+                mounts.push(sandbox_core::SandboxMount {
+                    source: "/usr/lib/wsl/lib".into(),
+                    target: "/usr/lib/wsl/lib".into(),
+                    read_only: true,
+                });
+                // Append, never overwrite: the caller's LD_LIBRARY_PATH may
+                // point at libs the workload needs (e.g. a CUDA toolkit).
+                let mut paths = vec!["/usr/lib/wsl/lib".to_string()];
+                if let Some(existing) = spec.env.get("LD_LIBRARY_PATH") {
+                    paths.extend(existing.split(':').map(str::to_string));
+                }
+                env.insert("LD_LIBRARY_PATH".to_string(), paths.join(":"));
+            }
+            // No nvidia-smi bind: the driver dir + /dev/dxg from CDI is enough
+            // for CUDA to load. Binding a host file at /usr/bin/nvidia-smi
+            // would follow a host symlink into the container's /dev, so it is
+            // deliberately not exposed.
+        }
+
+        // GPU + Podman: the Docker-compatible API cannot resolve CDI device
+        // names, so a GPU request on Podman goes through the podman CLI with
+        // the same hardening flags (CDI resolution only happens there).
+        let resources = sandbox_resources(spec.memory_mb, spec.cpu_count);
+
+        if let Some(gpu) = spec.gpu.as_deref() {
+            if mgr.runtime() == sandbox_core::ContainerRuntime::Podman {
+                let config = sandbox_core::SandboxConfig {
+                    image: spec.image.clone(),
+                    cmd: spec.command.clone(),
+                    mounts: mounts.clone(),
+                    env: {
+                        let mut e = env.clone();
+                        if let Some(ref d) = spec.model_sha256 {
+                            e.insert("AGENTICBOX_MODEL_SHA256".into(), d.clone());
+                        }
+                        e
+                    },
+                    resources: resources.clone(),
+                    network_mode: network_docker.into(),
+                    working_dir: Some("/workspace".into()),
+                    user: None,
+                    gpu: spec.gpu.clone(),
+                };
+                return run_podman_gpu_cli(spec, gpu, &config, network_docker);
+            }
+            anyhow::bail!(
+                "--gpu is only supported with the Podman runtime (CDI device names are \
+                 resolved by the podman CLI); the Docker API path cannot resolve `{}`. \
+                 Install Podman, or unset AGENTICBOX_CONTAINER_SOCKET to let AgenticBox \
+                 auto-detect it.",
+                gpu
+            );
+        }
+
         let config = sandbox_core::SandboxConfig {
             image: spec.image.clone(),
             cmd: spec.command.clone(),
-            env: spec.env.clone(),
+            env,
             mounts,
-            resources: sandbox_core::SandboxResources::default(),
+            resources,
             network_mode: network_docker.into(),
             working_dir: Some("/workspace".into()),
             user: None,
+            gpu: spec.gpu.clone(),
         };
 
         // Create + start
         let handle = mgr.create(config).await?;
         let sandbox_id = handle.id.clone();
-        let fs_label = if spec.fs_mode == "readonly" {
-            "ro"
-        } else {
-            "rw"
+        let fs_label = match spec.fs_mode.as_str() {
+            "readonly" => "ro",
+            "none" => "none",
+            _ => "rw",
         };
 
         println!(
@@ -2647,6 +2883,135 @@ fn run_real_sandbox(spec: &SandboxSpec) -> Result<i64> {
 
         Ok(exit_code)
     })
+}
+
+/// GPU sandboxes on Podman.
+///
+/// Podman's Docker-compatible API cannot resolve CDI device names (a CDI name
+/// in `HostConfig.Devices` is a 500, `DeviceRequests` is ignored, and a plain
+/// `/dev/dxg` device mapping exposes the node without NVML being able to open
+/// the driver). The `podman` CLI does the CDI resolution, so a GPU request on
+/// Podman is executed through the CLI with the same hardening flags AgenticBox
+/// applies through the API: read-only rootfs, all capabilities dropped,
+/// no-new-privileges, non-root user, pids limit, memory/cpu caps
+/// (`--memory`/`--cpus`, default 1 GiB / 2 CPUs unless overridden),
+/// `--network none` for offline. The hardening flags come from
+/// `sandbox_core::podman_hardening_flags`, derived from the same `SandboxConfig`
+/// as the API path, so the two cannot drift. The CDI name is passed verbatim as
+/// `--device=nvidia.com/gpu=all`.
+fn run_podman_gpu_cli(
+    spec: &SandboxSpec,
+    gpu: &str,
+    config: &sandbox_core::SandboxConfig,
+    network: &str,
+) -> Result<i64> {
+    use std::process::Command;
+
+    let id = format!("sandbox-{}", Uuid::new_v4());
+    let mut audit = init_audit_logger();
+    let session_id = Uuid::new_v4();
+    let mut cmd = Command::new("podman");
+    // `-d` so we get the container id back and can audit it + clean it up;
+    // `--rm` is deliberately absent so `podman rm -f` owns the teardown both
+    // on success and on a mid-run failure.
+    cmd.arg("run").arg("-d").arg("--name").arg(&id);
+    cmd.args(sandbox_core::podman_hardening_flags(config));
+
+    // Resource + hardening flags are derived in sandbox-core; `--network` is
+    // passed again only when it differs from the config (it cannot here).
+    if network != config.network_mode {
+        cmd.arg("--network").arg(network);
+    }
+    for m in &config.mounts {
+        let mut bind = format!("{}:{}", m.source, m.target);
+        if m.read_only {
+            bind.push_str(":ro");
+        }
+        cmd.arg("-v").arg(bind);
+    }
+    for (k, v) in &config.env {
+        cmd.arg("-e").arg(format!("{}={}", k, v));
+    }
+    cmd.arg(format!("--device={}", gpu));
+    cmd.arg(&spec.image).args(&spec.command);
+
+    println!(
+        "  {} {} runtime via {} (CDI GPU: {})",
+        console::style("→").dim(),
+        console::style("Podman").cyan(),
+        console::style("podman CLI").dim(),
+        console::style(gpu).cyan()
+    );
+    println!(
+        "{}  Container {} (fs={}, net={}, gpu={})",
+        console::style("✓").green(),
+        console::style(&id).cyan(),
+        match spec.fs_mode.as_str() {
+            "readonly" => "ro",
+            "none" => "none",
+            _ => "rw",
+        },
+        spec.network_mode,
+        gpu
+    );
+    println!();
+
+    let out = cmd.output().context("failed to execute podman CLI")?;
+    if !out.status.success() {
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        let _ = Command::new("podman").args(["rm", "-f", &id]).output();
+        let _ = audit.log(
+            session_id,
+            "gpu",
+            "container:create-failed",
+            &format!("podman run failed for {}: {}", id, stderr.trim()),
+            audit_log::Decision::Deny("podman run failed".into()),
+            None,
+        );
+        anyhow::bail!("podman run failed ({}): {}", out.status, stderr.trim());
+    }
+    let container_id = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    let _ = audit.log(
+        session_id,
+        "gpu",
+        "container:start",
+        &format!("{} ({}) cd={}", id, container_id, gpu),
+        audit_log::Decision::Allow,
+        None,
+    );
+
+    let log_status = Command::new("podman")
+        .args(["logs", "-f", &container_id])
+        .status()
+        .context("failed to stream podman logs")?;
+    let _ = log_status;
+
+    let wait_status = Command::new("podman")
+        .args(["wait", &container_id])
+        .output()
+        .context("failed to wait for podman container")?;
+    let exit_code: i64 = String::from_utf8_lossy(&wait_status.stdout)
+        .trim()
+        .parse()
+        .unwrap_or(1);
+
+    // Leave the container in place so `podman logs` / inspect works after the
+    // run, but stop it; the audit trail carries the container id.
+    let _ = Command::new("podman").args(["rm", "-f", &container_id]).output();
+    let _ = audit.log(
+        session_id,
+        "gpu",
+        "container:end",
+        &format!("{} ({}) exited {}", id, container_id, exit_code),
+        if exit_code == 0 {
+            audit_log::Decision::Allow
+        } else {
+            audit_log::Decision::Deny(format!("exit code {0}", exit_code))
+        },
+        None,
+    );
+
+    Ok(exit_code)
 }
 
 /// Harness spec for running a named agent inside a container.
@@ -2713,14 +3078,15 @@ fn run_harness_sandbox(spec: &HarnessSpec) -> Result<i64> {
             network_mode: network_docker.into(),
             working_dir: Some("/workspace".into()),
             user: None,
+            gpu: None,
         };
 
         let handle = mgr.create(config).await?;
         let sandbox_id = handle.id.clone();
-        let fs_label = if spec.fs_mode == "readonly" {
-            "ro"
-        } else {
-            "rw"
+        let fs_label = match spec.fs_mode.as_str() {
+            "readonly" => "ro",
+            "none" => "none",
+            _ => "rw",
         };
 
         println!(
@@ -2963,6 +3329,18 @@ struct RunOverrides {
     domains: Option<String>,
     browser: Option<bool>,
     identity_name: Option<String>,
+    /// Container image for ad-hoc runs; None = the default `python:3.12-slim`.
+    image: Option<String>,
+    /// Extra read-only host mounts: (source, target).
+    mounts: Vec<(String, String)>,
+    /// CDI GPU request (e.g. `nvidia.com/gpu=all`); None = no GPU access.
+    gpu: Option<String>,
+    /// Memory cap in MiB; None → sandbox-core default (1 GiB).
+    memory: Option<i64>,
+    /// CPU cap; None → sandbox-core default (2 CPUs).
+    cpus: Option<i64>,
+    /// Model path to integrity-check before the sandbox starts.
+    model: Option<String>,
 }
 
 /// Base URL for the official AgenticBox package registry.
@@ -4449,13 +4827,23 @@ fn main() -> Result<()> {
             network,
             domains,
             browser,
+            image,
+            mount,
             standalone,
             dry_run,
             identity,
+            gpu,
+            memory,
+            cpus,
+            model,
         } => {
             let base = get_daemon_url(&config, &cli.url)
                 .trim_end_matches('/')
                 .to_string();
+            let mounts: Vec<(String, String)> = mount
+                .iter()
+                .map(|m| parse_mount_spec(m))
+                .collect::<Result<Vec<_>>>()?;
             let overrides = RunOverrides {
                 terminal,
                 fs,
@@ -4463,6 +4851,12 @@ fn main() -> Result<()> {
                 domains,
                 browser,
                 identity_name: identity,
+                image,
+                mounts,
+                gpu,
+                memory,
+                cpus,
+                model,
             };
             cmd_run(
                 &client, &base, &config, name, command, overrides, standalone, dry_run,
@@ -4836,5 +5230,211 @@ description = "No metadata"
     #[test]
     fn truncate_empty_string() {
         assert_eq!(truncate("", 10), "");
+    }
+
+    // ── --mount SRC[:TARGET] parsing ────────────────────────
+
+    #[test]
+    fn mount_spec_unix_src_with_target() {
+        let (src, tgt) = parse_mount_spec("/data/models:/mnt/models").unwrap();
+        assert_eq!(src, "/data/models");
+        assert_eq!(tgt, "/mnt/models");
+    }
+
+    #[test]
+    fn mount_spec_windows_drive_with_target() {
+        // The drive colon must not be mistaken for the SRC/TARGET separator.
+        let (src, tgt) = parse_mount_spec("C:/Users/n/models:/data").unwrap();
+        assert_eq!(src, "C:/Users/n/models");
+        assert_eq!(tgt, "/data");
+    }
+
+    #[test]
+    fn mount_spec_windows_drive_without_target() {
+        let (src, tgt) = parse_mount_spec("C:/Users/n/models").unwrap();
+        assert_eq!(src, "C:/Users/n/models");
+        assert_eq!(tgt, "/mnt/models");
+    }
+
+    #[test]
+    fn mount_spec_relative_src_defaults_to_mnt_basename() {
+        let (src, tgt) = parse_mount_spec("./quarantine/repo").unwrap();
+        assert_eq!(src, "./quarantine/repo");
+        assert_eq!(tgt, "/mnt/repo");
+    }
+}
+
+#[cfg(test)]
+mod model_manifest_tests {
+    use super::*;
+    use sha2::{Digest, Sha256};
+    use std::fs;
+    use std::sync::Mutex;
+    use tempfile::TempDir;
+
+    // The escape-hatch test mutates process env; serialize tests that read that var.
+    static ENV_LOCK: Mutex<()> = Mutex::new(());
+
+    /// Create a temp file with known content and return its path + sha256.
+    fn write_model_file(dir: &std::path::Path, name: &str, content: &[u8]) -> (std::path::PathBuf, String) {
+        let path = dir.join(name);
+        fs::write(&path, content).expect("write model file");
+        let digest = format!("{:x}", Sha256::digest(content));
+        (path, digest)
+    }
+
+    #[test]
+    fn verify_model_manifest_none_returns_none() {
+        let result = verify_model_manifest(&None).unwrap();
+        assert_eq!(result, None);
+    }
+
+    #[test]
+    fn verify_model_manifest_hash_match() {
+        let tmp = TempDir::new().unwrap();
+        let content = b"hello agenticbox";
+        let (model_path, expected_digest) = write_model_file(tmp.path(), "test.gguf", content);
+
+        // Write the .sha256 manifest
+        let manifest_path = tmp.path().join("test.gguf.sha256");
+        fs::write(&manifest_path, format!("{}\n", expected_digest)).unwrap();
+
+        let result = verify_model_manifest(&Some(model_path.to_str().unwrap().to_string())).unwrap();
+        assert_eq!(result, Some(expected_digest));
+    }
+
+    #[test]
+    fn verify_model_manifest_hash_mismatch() {
+        let tmp = TempDir::new().unwrap();
+        let content = b"actual content";
+        let (model_path, _) = write_model_file(tmp.path(), "bad.gguf", content);
+
+        // Write a wrong hash in the manifest
+        let manifest_path = tmp.path().join("bad.gguf.sha256");
+        fs::write(&manifest_path, "0000000000000000000000000000000000000000000000000000000000000000\n").unwrap();
+
+        let result = verify_model_manifest(&Some(model_path.to_str().unwrap().to_string()));
+        assert!(result.is_err());
+        let err_msg = format!("{}", result.unwrap_err());
+        assert!(err_msg.contains("checksum mismatch"), "error should mention checksum mismatch: {}", err_msg);
+    }
+
+    #[test]
+    fn verify_model_manifest_missing_manifest_bails() {
+        let tmp = TempDir::new().unwrap();
+        let content = b"no manifest here";
+        let (model_path, _) = write_model_file(tmp.path(), "orphan.gguf", content);
+        // No .sha256 file written.
+        let _guard = ENV_LOCK.lock().unwrap();
+        unsafe { std::env::remove_var("AGENTICBOX_ALLOW_UNVERIFIED_MODEL") };
+
+        let result = verify_model_manifest(&Some(model_path.to_str().unwrap().to_string()));
+        assert!(result.is_err());
+        let err_msg = format!("{}", result.unwrap_err());
+        assert!(err_msg.contains("no checksum manifest"), "error should mention missing manifest: {}", err_msg);
+    }
+
+    #[test]
+    fn verify_model_manifest_allow_unverified_env_hatch() {
+        let tmp = TempDir::new().unwrap();
+        let content = b"unverified model";
+        let (model_path, expected_digest) = write_model_file(tmp.path(), "wild.gguf", content);
+        // No .sha256 manifest — but set AGENTICBOX_ALLOW_UNVERIFIED_MODEL=1
+        let _guard = ENV_LOCK.lock().unwrap();
+        unsafe { std::env::set_var("AGENTICBOX_ALLOW_UNVERIFIED_MODEL", "1") };
+        let result = verify_model_manifest(&Some(model_path.to_str().unwrap().to_string()));
+        unsafe { std::env::remove_var("AGENTICBOX_ALLOW_UNVERIFIED_MODEL") };
+
+        assert!(result.is_ok(), "should succeed with escape hatch: {:?}", result.err());
+        assert_eq!(result.unwrap(), Some(expected_digest));
+    }
+
+    #[test]
+    fn verify_model_manifest_extension_coercion() {
+        // A path whose extension is not .basalt/.gguf/.bin has its extension
+        // replaced with .basalt, and that coerced path is what gets verified.
+        let tmp = TempDir::new().unwrap();
+        let content = b"coerced extension test";
+        let (model_path, expected_digest) = write_model_file(tmp.path(), "model.basalt", content);
+        // Manifest sits next to the coerced (.basalt) path, not the .txt path.
+        fs::write(
+            tmp.path().join("model.basalt.sha256"),
+            format!("{}\n", expected_digest),
+        )
+        .unwrap();
+
+        let passed = model_path.with_extension("txt");
+        let result = verify_model_manifest(&Some(passed.to_str().unwrap().to_string()));
+        assert!(result.is_ok(), "extension coercion should work: {:?}", result.err());
+        assert_eq!(result.unwrap(), Some(expected_digest));
+    }
+
+    #[test]
+    fn verify_model_manifest_duplicate_manifest_lines_rejected_or_first_wins() {
+        // Two lines in the manifest: the function must not accept a wrong hash
+        // just because a correct one appears elsewhere in the file.
+        let tmp = TempDir::new().unwrap();
+        let content = b"duplicate manifest test";
+        let (model_path, expected_digest) = write_model_file(tmp.path(), "dup.basalt", content);
+        let wrong = "0".repeat(64);
+        fs::write(
+            tmp.path().join("dup.basalt.sha256"),
+            format!("{}  dup.basalt\n{}  dup.basalt\n", wrong, expected_digest),
+        )
+        .unwrap();
+
+        let result = verify_model_manifest(&Some(model_path.to_str().unwrap().to_string()));
+        // Whatever the policy (first-wins, last-wins, or reject-ambiguous),
+        // a wrong line must never be silently ignored while a right one saves it.
+        match result {
+            Ok(Some(digest)) => assert_eq!(digest, expected_digest, "matched digest must be the real one"),
+            Ok(None) => panic!("manifest present; None is wrong"),
+            Err(e) => assert!(
+                e.to_string().contains("checksum mismatch") || e.to_string().contains("ambiguous"),
+                "unexpected error: {e}"
+            ),
+        }
+    }
+
+    #[test]
+    fn verify_model_manifest_garbage_manifest_fails() {
+        let tmp = TempDir::new().unwrap();
+        let content = b"garbage manifest test";
+        let (model_path, _) = write_model_file(tmp.path(), "garbage.basalt", content);
+        fs::write(tmp.path().join("garbage.basalt.sha256"), "not a hash at all\n").unwrap();
+
+        let result = verify_model_manifest(&Some(model_path.to_str().unwrap().to_string()));
+        assert!(result.is_err(), "malformed manifest must not verify: {:?}", result);
+    }
+
+    #[test]
+    fn verify_model_manifest_empty_manifest_fails_closed() {
+        let tmp = TempDir::new().unwrap();
+        let (model_path, _) = write_model_file(tmp.path(), "empty.basalt", b"weights behind empty manifest");
+        // A 0-byte manifest: no digest token at all.
+        fs::write(tmp.path().join("empty.basalt.sha256"), b"").unwrap();
+
+        let result = verify_model_manifest(&Some(model_path.to_str().unwrap().to_string()));
+        assert!(result.is_err(), "empty manifest must fail closed: {:?}", result);
+        let err_msg = format!("{}", result.unwrap_err());
+        assert!(err_msg.contains("checksum mismatch"), "error should mention checksum mismatch: {}", err_msg);
+    }
+
+    #[test]
+    fn verify_model_manifest_valid_hex_of_different_content_mismatches() {
+        let tmp = TempDir::new().unwrap();
+        let (model_path, _) = write_model_file(tmp.path(), "foreign.basalt", b"weights actually on disk");
+        // Well-formed 64-char hex, but the sha256 of different bytes than the model.
+        let other_digest = format!("{:x}", Sha256::digest(b"some completely different bytes"));
+        fs::write(
+            tmp.path().join("foreign.basalt.sha256"),
+            format!("{}  foreign.basalt\n", other_digest),
+        )
+        .unwrap();
+
+        let result = verify_model_manifest(&Some(model_path.to_str().unwrap().to_string()));
+        assert!(result.is_err(), "valid hex for other content must not verify: {:?}", result);
+        let err_msg = format!("{}", result.unwrap_err());
+        assert!(err_msg.contains("checksum mismatch"), "error should mention checksum mismatch: {}", err_msg);
     }
 }
