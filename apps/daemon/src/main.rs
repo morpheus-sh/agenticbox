@@ -222,7 +222,10 @@ mod tests {
         b.body(axum::body::Body::empty()).unwrap()
     }
 
-    async fn status(app: Router, req: axum::http::Request<axum::body::Body>) -> axum::http::StatusCode {
+    async fn status(
+        app: Router,
+        req: axum::http::Request<axum::body::Body>,
+    ) -> axum::http::StatusCode {
         use tower::ServiceExt;
         app.oneshot(req).await.unwrap().status()
     }
@@ -230,30 +233,54 @@ mod tests {
     #[tokio::test]
     async fn health_is_open() {
         let a = app("tok").await;
-        assert_eq!(status(a, request("/health", None)).await, axum::http::StatusCode::OK);
+        assert_eq!(
+            status(a, request("/health", None)).await,
+            axum::http::StatusCode::OK
+        );
     }
 
     #[tokio::test]
     async fn sessions_require_token() {
         let a = app("tok").await;
-        assert_eq!(status(a.clone(), request("/sessions", None)).await, axum::http::StatusCode::UNAUTHORIZED);
-        assert_eq!(status(a.clone(), request("/sessions", Some("Bearer wrong"))).await, axum::http::StatusCode::UNAUTHORIZED);
-        assert_eq!(status(a.clone(), request("/sessions?token=wrong", None)).await, axum::http::StatusCode::UNAUTHORIZED);
+        assert_eq!(
+            status(a.clone(), request("/sessions", None)).await,
+            axum::http::StatusCode::UNAUTHORIZED
+        );
+        assert_eq!(
+            status(a.clone(), request("/sessions", Some("Bearer wrong"))).await,
+            axum::http::StatusCode::UNAUTHORIZED
+        );
+        assert_eq!(
+            status(a.clone(), request("/sessions?token=wrong", None)).await,
+            axum::http::StatusCode::UNAUTHORIZED
+        );
     }
 
     #[tokio::test]
     async fn sessions_accept_bearer_and_query_token() {
         let a = app("tok").await;
-        assert_eq!(status(a.clone(), request("/sessions", Some("Bearer tok"))).await, axum::http::StatusCode::OK);
-        assert_eq!(status(a, request("/sessions?token=tok", None)).await, axum::http::StatusCode::OK);
+        assert_eq!(
+            status(a.clone(), request("/sessions", Some("Bearer tok"))).await,
+            axum::http::StatusCode::OK
+        );
+        assert_eq!(
+            status(a, request("/sessions?token=tok", None)).await,
+            axum::http::StatusCode::OK
+        );
     }
 
     #[tokio::test]
     async fn ws_requires_token() {
         let a = app("tok").await;
         // No upgrade headers -> authorized requests would 400; unauthorized must short-circuit to 401.
-        assert_eq!(status(a.clone(), request("/ws", None)).await, axum::http::StatusCode::UNAUTHORIZED);
-        assert_eq!(status(a, request("/ws?token=tok", None)).await, axum::http::StatusCode::BAD_REQUEST);
+        assert_eq!(
+            status(a.clone(), request("/ws", None)).await,
+            axum::http::StatusCode::UNAUTHORIZED
+        );
+        assert_eq!(
+            status(a, request("/ws?token=tok", None)).await,
+            axum::http::StatusCode::BAD_REQUEST
+        );
     }
 
     #[test]

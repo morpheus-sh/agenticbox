@@ -456,86 +456,88 @@ impl SandboxManager {
 /// test asserts the two agree — if you change a hardening knob here, change it
 /// there too.
 pub fn container_config(config: &SandboxConfig) -> Config<String> {
-        let host_config = HostConfig {
-            mounts: Some(
-                config
-                    .mounts
-                    .iter()
-                    .map(|m| bollard::models::Mount {
-                        target: Some(m.target.clone()),
-                        source: Some(m.source.clone()),
-                        read_only: Some(m.read_only),
-                        typ: Some(MountTypeEnum::BIND),
-                        ..Default::default()
-                    })
-                    .collect(),
-            ),
-            memory: config.resources.memory_mb.map(|m| m * 1024 * 1024),
-            cpu_count: config.resources.cpu_count,
-            network_mode: Some(config.network_mode.clone()),
-            // Security hardening: drop every Linux capability, forbid
-            // privilege escalation and new namespaces, and bound the process
-            // count. The image's own USER still applies; we never request
-            // privileged or a host user namespace.
-            cap_drop: Some(vec!["ALL".to_string()]),
-            cap_add: None,
-            privileged: Some(false),
-            security_opt: Some(vec![
-                "no-new-privileges:true".to_string(),
-                // "seccomp=default" is not valid for the Docker API: the value
-                // must be a JSON profile, not a name. Omit it and let the
-                // daemon apply its default seccomp profile.
-            ]),
-            readonly_rootfs: Some(true),
-            pids_limit: Some(SANDBOX_PIDS_LIMIT),
-            // GPU device request, when the caller asked for one. `gpu` holds a
-            // fully-qualified CDI device name (e.g. `nvidia.com/gpu=all`):
-            // driver = everything before '=', device_ids = everything after.
-            // No request means the container cannot see the GPU at all.
-            //
-            // Docker honours `DeviceRequests`. Podman's Docker-compatible API
-            // ignores it, and Podman rejects a CDI name in `Devices`
-            // (`stat nvidia.com/gpu=all: no such file`). A `/dev/dxg` device
-            // mapping alone makes the node appear but NVML cannot open the
-            // driver through it, so Podman needs CDI resolution (only the
-            // `podman` CLI does that). The CLI therefore takes a separate
-            // path for GPU requests; this field stays for Docker.
-            //
-            // `gpu` is kept verbatim as a single device id: a CDI name is not
-            // a driver + id pair, and splitting it on `=` produced
-            // driver="nvidia.com/gpu", device_ids=["nvidia.com/gpu"] and
-            // capabilities=[["all"]], which Docker does not recognise. Emit the
-            // name as the id and leave driver/capabilities unset so the daemon
-            // resolves it as-is.
-            device_requests: config
-                .gpu
-                .as_ref()
-                .map(|cdi| {
-                    vec![bollard::models::DeviceRequest {
-                        device_ids: Some(vec![cdi.clone()]),
-                        ..Default::default()
-                    }]
-                }),
-            ..Default::default()
-        };
+    let host_config = HostConfig {
+        mounts: Some(
+            config
+                .mounts
+                .iter()
+                .map(|m| bollard::models::Mount {
+                    target: Some(m.target.clone()),
+                    source: Some(m.source.clone()),
+                    read_only: Some(m.read_only),
+                    typ: Some(MountTypeEnum::BIND),
+                    ..Default::default()
+                })
+                .collect(),
+        ),
+        memory: config.resources.memory_mb.map(|m| m * 1024 * 1024),
+        cpu_count: config.resources.cpu_count,
+        network_mode: Some(config.network_mode.clone()),
+        // Security hardening: drop every Linux capability, forbid
+        // privilege escalation and new namespaces, and bound the process
+        // count. The image's own USER still applies; we never request
+        // privileged or a host user namespace.
+        cap_drop: Some(vec!["ALL".to_string()]),
+        cap_add: None,
+        privileged: Some(false),
+        security_opt: Some(vec![
+            "no-new-privileges:true".to_string(),
+            // "seccomp=default" is not valid for the Docker API: the value
+            // must be a JSON profile, not a name. Omit it and let the
+            // daemon apply its default seccomp profile.
+        ]),
+        readonly_rootfs: Some(true),
+        pids_limit: Some(SANDBOX_PIDS_LIMIT),
+        // GPU device request, when the caller asked for one. `gpu` holds a
+        // fully-qualified CDI device name (e.g. `nvidia.com/gpu=all`):
+        // driver = everything before '=', device_ids = everything after.
+        // No request means the container cannot see the GPU at all.
+        //
+        // Docker honours `DeviceRequests`. Podman's Docker-compatible API
+        // ignores it, and Podman rejects a CDI name in `Devices`
+        // (`stat nvidia.com/gpu=all: no such file`). A `/dev/dxg` device
+        // mapping alone makes the node appear but NVML cannot open the
+        // driver through it, so Podman needs CDI resolution (only the
+        // `podman` CLI does that). The CLI therefore takes a separate
+        // path for GPU requests; this field stays for Docker.
+        //
+        // `gpu` is kept verbatim as a single device id: a CDI name is not
+        // a driver + id pair, and splitting it on `=` produced
+        // driver="nvidia.com/gpu", device_ids=["nvidia.com/gpu"] and
+        // capabilities=[["all"]], which Docker does not recognise. Emit the
+        // name as the id and leave driver/capabilities unset so the daemon
+        // resolves it as-is.
+        device_requests: config.gpu.as_ref().map(|cdi| {
+            vec![bollard::models::DeviceRequest {
+                device_ids: Some(vec![cdi.clone()]),
+                ..Default::default()
+            }]
+        }),
+        ..Default::default()
+    };
 
-        Config {
-            image: Some(config.image.clone()),
-            cmd: Some(config.cmd.clone()),
-            env: Some(
-                config
-                    .env
-                    .iter()
-                    .map(|(k, v)| format!("{}={}", k, v))
-                    .collect(),
-            ),
-            working_dir: config.working_dir.clone(),
-            // Non-root by default: the image's own USER cannot be relied on,
-            // so pin a non-root UID/GID (65532 = nobody:nogroup).
-            user: Some(config.user.clone().unwrap_or_else(|| SANDBOX_USER.to_string())),
-            host_config: Some(host_config),
-            ..Default::default()
-        }
+    Config {
+        image: Some(config.image.clone()),
+        cmd: Some(config.cmd.clone()),
+        env: Some(
+            config
+                .env
+                .iter()
+                .map(|(k, v)| format!("{}={}", k, v))
+                .collect(),
+        ),
+        working_dir: config.working_dir.clone(),
+        // Non-root by default: the image's own USER cannot be relied on,
+        // so pin a non-root UID/GID (65532 = nobody:nogroup).
+        user: Some(
+            config
+                .user
+                .clone()
+                .unwrap_or_else(|| SANDBOX_USER.to_string()),
+        ),
+        host_config: Some(host_config),
+        ..Default::default()
+    }
 }
 
 /// Flags the `podman` CLI needs to reproduce the hardening that
@@ -552,7 +554,10 @@ pub fn podman_hardening_flags(config: &SandboxConfig) -> Vec<String> {
         "--network".to_string(),
         config.network_mode.clone(),
         "--user".to_string(),
-        config.user.clone().unwrap_or_else(|| SANDBOX_USER.to_string()),
+        config
+            .user
+            .clone()
+            .unwrap_or_else(|| SANDBOX_USER.to_string()),
     ];
     if let Some(mem_mb) = config.resources.memory_mb {
         flags.push("--memory".to_string());
@@ -687,7 +692,9 @@ mod tests {
             .unwrap()
             .iter()
             .any(|o| o.starts_with("no-new-privileges")));
-        assert!(flags.iter().any(|f| f == "--security-opt=no-new-privileges"));
+        assert!(flags
+            .iter()
+            .any(|f| f == "--security-opt=no-new-privileges"));
         assert!(flags.contains(&"--pids-limit".to_string()));
         assert!(flags.contains(&hc.pids_limit.unwrap().to_string()));
         let network = hc.network_mode.unwrap();
