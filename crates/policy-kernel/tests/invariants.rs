@@ -285,7 +285,11 @@ fn append_delete_mirror_write() {
             };
             let v = decide(action, &g, "/workspace/x");
             let w = decide(Action::FsWrite, &g, "/workspace/x");
-            assert_eq!(v.allow, fs == FsAccess::ReadWrite, "{action:?} under {fs:?}");
+            assert_eq!(
+                v.allow,
+                fs == FsAccess::ReadWrite,
+                "{action:?} under {fs:?}"
+            );
             assert_eq!(v.reason, w.reason, "{action:?} reason under {fs:?}");
             assert_eq!(v.allow, w.allow, "{action:?} verdict under {fs:?}");
         }

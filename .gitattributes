@@ -1,2 +1,8 @@
 # Shell scripts must stay LF on every platform: bash rejects CRLF lines.
 *.sh text eol=lf
+
+# Rust sources are LF everywhere. Without this, Windows checkouts with
+# core.autocrlf=true come back CRLF and rustfmt either rewrites the file
+# (whole-file diff) or reports drift. Pin to LF so CI's `cargo fmt --check`
+# and a local checkout agree byte-for-byte.
+*.rs text eol=lf
