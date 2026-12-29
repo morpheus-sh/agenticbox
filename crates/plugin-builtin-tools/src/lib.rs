@@ -123,6 +123,7 @@ const EXEC_ALLOWED_PROGRAMS: &[&str] = &[
 /// A few allowlisted names are classic shell builtins with no `.exe` of the
 /// same spelling; these are the real `System32` binaries used for them, tried
 /// in order after `<name>.exe` / `<name>.com`.
+#[cfg(windows)]
 const EXEC_PROGRAM_FALLBACKS: &[(&str, &[&str])] = &[
     ("dir", &["tree.com"]),
     ("type", &["more.com", "more.exe", "sort.exe"]),

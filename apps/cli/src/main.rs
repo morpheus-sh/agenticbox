@@ -3168,8 +3168,7 @@ fn run_harness_sandbox(spec: &HarnessSpec) -> Result<i64> {
             .await?;
 
         // Relay stdin → container, break on agent exit
-        let exit_code;
-        if is_tty {
+        let exit_code = if is_tty {
             // Raw byte relay for interactive TTY
             use tokio::io::AsyncReadExt;
             let mut stdin = tokio::io::stdin();
@@ -3197,7 +3196,7 @@ fn run_harness_sandbox(spec: &HarnessSpec) -> Result<i64> {
             }
 
             // If stdin closed but agent still running, wait for it (up to 10s)
-            exit_code = match agent_code {
+            match agent_code {
                 Some(c) => c,
                 None => {
                     match tokio::time::timeout(std::time::Duration::from_secs(10), &mut pipe.exit)
@@ -3207,7 +3206,7 @@ fn run_harness_sandbox(spec: &HarnessSpec) -> Result<i64> {
                         _ => 0,
                     }
                 }
-            };
+            }
         } else {
             // Line-based relay for non-interactive (piped stdin)
             use tokio::io::{AsyncBufReadExt, BufReader};
@@ -3215,7 +3214,7 @@ fn run_harness_sandbox(spec: &HarnessSpec) -> Result<i64> {
             let reader = BufReader::new(stdin);
             let mut lines = reader.lines();
 
-            exit_code = loop {
+            loop {
                 tokio::select! {
                     line = lines.next_line() => {
                         match line {
@@ -3232,8 +3231,8 @@ fn run_harness_sandbox(spec: &HarnessSpec) -> Result<i64> {
                         break code.unwrap_or(0);
                     }
                 }
-            };
-        }
+            }
+        };
 
         // Restore terminal + clean up container
         if is_tty {
