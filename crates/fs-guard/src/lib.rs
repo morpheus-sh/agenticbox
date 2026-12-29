@@ -320,7 +320,11 @@ mod tests {
         // still follow the existing symlinked parent and refuse.
         let target = root.join("link").join("newfile.txt");
         let result = g.resolve(target.to_str().unwrap());
-        assert!(result.is_err(), "symlink escape via /link/newfile.txt must be blocked, got {:?}", result);
+        assert!(
+            result.is_err(),
+            "symlink escape via /link/newfile.txt must be blocked, got {:?}",
+            result
+        );
 
         // And a real path inside the root is still fine.
         let ok = root.join("new-file-ok.txt");
