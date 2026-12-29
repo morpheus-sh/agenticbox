@@ -2689,7 +2689,11 @@ fn verify_model_manifest(model: &Option<String>) -> Result<Option<String>> {
              Refusing to start the sandbox.",
             path.display(),
             manifest.display(),
-            if expected.is_empty() { "<empty>" } else { &expected },
+            if expected.is_empty() {
+                "<empty>"
+            } else {
+                &expected
+            },
             digest
         );
     }
@@ -2705,7 +2709,10 @@ fn verify_model_manifest(model: &Option<String>) -> Result<Option<String>> {
 /// Resource caps for a sandbox. Explicit `--memory`/`--cpus` win; otherwise
 /// the hardening defaults from sandbox-core (1 GiB / 2 CPUs). A model server
 /// must pass `--memory 16384` or it will be OOM-killed.
-fn sandbox_resources(memory_mb: Option<i64>, cpu_count: Option<i64>) -> sandbox_core::SandboxResources {
+fn sandbox_resources(
+    memory_mb: Option<i64>,
+    cpu_count: Option<i64>,
+) -> sandbox_core::SandboxResources {
     let mut r = sandbox_core::SandboxResources::default();
     if let Some(m) = memory_mb {
         r.memory_mb = Some(m);
@@ -2780,26 +2787,24 @@ fn run_real_sandbox(spec: &SandboxSpec) -> Result<i64> {
         // CDI hook path is stripped for read-only rootfs, so the sandbox needs
         // those files bind-mounted read-only plus LD_LIBRARY_PATH.
         let mut env = spec.env.clone();
-        if spec.gpu.is_some() {
-            if std::path::Path::new("/usr/lib/wsl/lib").exists() {
-                mounts.push(sandbox_core::SandboxMount {
-                    source: "/usr/lib/wsl/lib".into(),
-                    target: "/usr/lib/wsl/lib".into(),
-                    read_only: true,
-                });
-                // Append, never overwrite: the caller's LD_LIBRARY_PATH may
-                // point at libs the workload needs (e.g. a CUDA toolkit).
-                let mut paths = vec!["/usr/lib/wsl/lib".to_string()];
-                if let Some(existing) = spec.env.get("LD_LIBRARY_PATH") {
-                    paths.extend(existing.split(':').map(str::to_string));
-                }
-                env.insert("LD_LIBRARY_PATH".to_string(), paths.join(":"));
+        if spec.gpu.is_some() && std::path::Path::new("/usr/lib/wsl/lib").exists() {
+            mounts.push(sandbox_core::SandboxMount {
+                source: "/usr/lib/wsl/lib".into(),
+                target: "/usr/lib/wsl/lib".into(),
+                read_only: true,
+            });
+            // Append, never overwrite: the caller's LD_LIBRARY_PATH may
+            // point at libs the workload needs (e.g. a CUDA toolkit).
+            let mut paths = vec!["/usr/lib/wsl/lib".to_string()];
+            if let Some(existing) = spec.env.get("LD_LIBRARY_PATH") {
+                paths.extend(existing.split(':').map(str::to_string));
             }
-            // No nvidia-smi bind: the driver dir + /dev/dxg from CDI is enough
-            // for CUDA to load. Binding a host file at /usr/bin/nvidia-smi
-            // would follow a host symlink into the container's /dev, so it is
-            // deliberately not exposed.
+            env.insert("LD_LIBRARY_PATH".to_string(), paths.join(":"));
         }
+        // No nvidia-smi bind: the driver dir + /dev/dxg from CDI is enough
+        // for CUDA to load. Binding a host file at /usr/bin/nvidia-smi
+        // would follow a host symlink into the container's /dev, so it is
+        // deliberately not exposed.
 
         // GPU + Podman: the Docker-compatible API cannot resolve CDI device
         // names, so a GPU request on Podman goes through the podman CLI with
@@ -2997,7 +3002,9 @@ fn run_podman_gpu_cli(
 
     // Leave the container in place so `podman logs` / inspect works after the
     // run, but stop it; the audit trail carries the container id.
-    let _ = Command::new("podman").args(["rm", "-f", &container_id]).output();
+    let _ = Command::new("podman")
+        .args(["rm", "-f", &container_id])
+        .output();
     let _ = audit.log(
         session_id,
         "gpu",
@@ -5276,7 +5283,11 @@ mod model_manifest_tests {
     static ENV_LOCK: Mutex<()> = Mutex::new(());
 
     /// Create a temp file with known content and return its path + sha256.
-    fn write_model_file(dir: &std::path::Path, name: &str, content: &[u8]) -> (std::path::PathBuf, String) {
+    fn write_model_file(
+        dir: &std::path::Path,
+        name: &str,
+        content: &[u8],
+    ) -> (std::path::PathBuf, String) {
         let path = dir.join(name);
         fs::write(&path, content).expect("write model file");
         let digest = format!("{:x}", Sha256::digest(content));
@@ -5299,7 +5310,8 @@ mod model_manifest_tests {
         let manifest_path = tmp.path().join("test.gguf.sha256");
         fs::write(&manifest_path, format!("{}\n", expected_digest)).unwrap();
 
-        let result = verify_model_manifest(&Some(model_path.to_str().unwrap().to_string())).unwrap();
+        let result =
+            verify_model_manifest(&Some(model_path.to_str().unwrap().to_string())).unwrap();
         assert_eq!(result, Some(expected_digest));
     }
 
@@ -5311,12 +5323,20 @@ mod model_manifest_tests {
 
         // Write a wrong hash in the manifest
         let manifest_path = tmp.path().join("bad.gguf.sha256");
-        fs::write(&manifest_path, "0000000000000000000000000000000000000000000000000000000000000000\n").unwrap();
+        fs::write(
+            &manifest_path,
+            "0000000000000000000000000000000000000000000000000000000000000000\n",
+        )
+        .unwrap();
 
         let result = verify_model_manifest(&Some(model_path.to_str().unwrap().to_string()));
         assert!(result.is_err());
         let err_msg = format!("{}", result.unwrap_err());
-        assert!(err_msg.contains("checksum mismatch"), "error should mention checksum mismatch: {}", err_msg);
+        assert!(
+            err_msg.contains("checksum mismatch"),
+            "error should mention checksum mismatch: {}",
+            err_msg
+        );
     }
 
     #[test]
@@ -5331,7 +5351,11 @@ mod model_manifest_tests {
         let result = verify_model_manifest(&Some(model_path.to_str().unwrap().to_string()));
         assert!(result.is_err());
         let err_msg = format!("{}", result.unwrap_err());
-        assert!(err_msg.contains("no checksum manifest"), "error should mention missing manifest: {}", err_msg);
+        assert!(
+            err_msg.contains("no checksum manifest"),
+            "error should mention missing manifest: {}",
+            err_msg
+        );
     }
 
     #[test]
@@ -5345,7 +5369,11 @@ mod model_manifest_tests {
         let result = verify_model_manifest(&Some(model_path.to_str().unwrap().to_string()));
         unsafe { std::env::remove_var("AGENTICBOX_ALLOW_UNVERIFIED_MODEL") };
 
-        assert!(result.is_ok(), "should succeed with escape hatch: {:?}", result.err());
+        assert!(
+            result.is_ok(),
+            "should succeed with escape hatch: {:?}",
+            result.err()
+        );
         assert_eq!(result.unwrap(), Some(expected_digest));
     }
 
@@ -5365,7 +5393,11 @@ mod model_manifest_tests {
 
         let passed = model_path.with_extension("txt");
         let result = verify_model_manifest(&Some(passed.to_str().unwrap().to_string()));
-        assert!(result.is_ok(), "extension coercion should work: {:?}", result.err());
+        assert!(
+            result.is_ok(),
+            "extension coercion should work: {:?}",
+            result.err()
+        );
         assert_eq!(result.unwrap(), Some(expected_digest));
     }
 
@@ -5387,7 +5419,10 @@ mod model_manifest_tests {
         // Whatever the policy (first-wins, last-wins, or reject-ambiguous),
         // a wrong line must never be silently ignored while a right one saves it.
         match result {
-            Ok(Some(digest)) => assert_eq!(digest, expected_digest, "matched digest must be the real one"),
+            Ok(Some(digest)) => assert_eq!(
+                digest, expected_digest,
+                "matched digest must be the real one"
+            ),
             Ok(None) => panic!("manifest present; None is wrong"),
             Err(e) => assert!(
                 e.to_string().contains("checksum mismatch") || e.to_string().contains("ambiguous"),
@@ -5401,29 +5436,47 @@ mod model_manifest_tests {
         let tmp = TempDir::new().unwrap();
         let content = b"garbage manifest test";
         let (model_path, _) = write_model_file(tmp.path(), "garbage.basalt", content);
-        fs::write(tmp.path().join("garbage.basalt.sha256"), "not a hash at all\n").unwrap();
+        fs::write(
+            tmp.path().join("garbage.basalt.sha256"),
+            "not a hash at all\n",
+        )
+        .unwrap();
 
         let result = verify_model_manifest(&Some(model_path.to_str().unwrap().to_string()));
-        assert!(result.is_err(), "malformed manifest must not verify: {:?}", result);
+        assert!(
+            result.is_err(),
+            "malformed manifest must not verify: {:?}",
+            result
+        );
     }
 
     #[test]
     fn verify_model_manifest_empty_manifest_fails_closed() {
         let tmp = TempDir::new().unwrap();
-        let (model_path, _) = write_model_file(tmp.path(), "empty.basalt", b"weights behind empty manifest");
+        let (model_path, _) =
+            write_model_file(tmp.path(), "empty.basalt", b"weights behind empty manifest");
         // A 0-byte manifest: no digest token at all.
         fs::write(tmp.path().join("empty.basalt.sha256"), b"").unwrap();
 
         let result = verify_model_manifest(&Some(model_path.to_str().unwrap().to_string()));
-        assert!(result.is_err(), "empty manifest must fail closed: {:?}", result);
+        assert!(
+            result.is_err(),
+            "empty manifest must fail closed: {:?}",
+            result
+        );
         let err_msg = format!("{}", result.unwrap_err());
-        assert!(err_msg.contains("checksum mismatch"), "error should mention checksum mismatch: {}", err_msg);
+        assert!(
+            err_msg.contains("checksum mismatch"),
+            "error should mention checksum mismatch: {}",
+            err_msg
+        );
     }
 
     #[test]
     fn verify_model_manifest_valid_hex_of_different_content_mismatches() {
         let tmp = TempDir::new().unwrap();
-        let (model_path, _) = write_model_file(tmp.path(), "foreign.basalt", b"weights actually on disk");
+        let (model_path, _) =
+            write_model_file(tmp.path(), "foreign.basalt", b"weights actually on disk");
         // Well-formed 64-char hex, but the sha256 of different bytes than the model.
         let other_digest = format!("{:x}", Sha256::digest(b"some completely different bytes"));
         fs::write(
@@ -5433,8 +5486,16 @@ mod model_manifest_tests {
         .unwrap();
 
         let result = verify_model_manifest(&Some(model_path.to_str().unwrap().to_string()));
-        assert!(result.is_err(), "valid hex for other content must not verify: {:?}", result);
+        assert!(
+            result.is_err(),
+            "valid hex for other content must not verify: {:?}",
+            result
+        );
         let err_msg = format!("{}", result.unwrap_err());
-        assert!(err_msg.contains("checksum mismatch"), "error should mention checksum mismatch: {}", err_msg);
+        assert!(
+            err_msg.contains("checksum mismatch"),
+            "error should mention checksum mismatch: {}",
+            err_msg
+        );
     }
 }

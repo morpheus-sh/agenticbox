@@ -383,16 +383,17 @@ mod tests {
     }
 
     fn request(path: &str, auth: Option<&str>) -> axum::http::Request<axum::body::Body> {
-        let mut b = axum::http::Request::builder()
-            .uri(path)
-            .method("GET");
+        let mut b = axum::http::Request::builder().uri(path).method("GET");
         if let Some(a) = auth {
             b = b.header(axum::http::header::AUTHORIZATION, a);
         }
         b.body(axum::body::Body::empty()).unwrap()
     }
 
-    async fn call(app: axum::Router, req: axum::http::Request<axum::body::Body>) -> axum::http::StatusCode {
+    async fn call(
+        app: axum::Router,
+        req: axum::http::Request<axum::body::Body>,
+    ) -> axum::http::StatusCode {
         use tower::ServiceExt;
         app.oneshot(req).await.unwrap().status()
     }
@@ -400,22 +401,41 @@ mod tests {
     #[tokio::test]
     async fn api_requires_bearer_token() {
         let app = test_app();
-        for path in ["/", "/api/entries", "/api/stats", "/api/sessions", "/api/verify"] {
-            assert_eq!(call(app.clone(), request(path, None)).await, axum::http::StatusCode::UNAUTHORIZED);
+        for path in [
+            "/",
+            "/api/entries",
+            "/api/stats",
+            "/api/sessions",
+            "/api/verify",
+        ] {
+            assert_eq!(
+                call(app.clone(), request(path, None)).await,
+                axum::http::StatusCode::UNAUTHORIZED
+            );
         }
     }
 
     #[tokio::test]
     async fn api_rejects_wrong_or_malformed_token() {
         let app = test_app();
-        assert_eq!(call(app.clone(), request("/api/stats", Some("Bearer nope"))).await, axum::http::StatusCode::UNAUTHORIZED);
-        assert_eq!(call(app.clone(), request("/api/stats", Some("test-token"))).await, axum::http::StatusCode::UNAUTHORIZED);
+        assert_eq!(
+            call(app.clone(), request("/api/stats", Some("Bearer nope"))).await,
+            axum::http::StatusCode::UNAUTHORIZED
+        );
+        assert_eq!(
+            call(app.clone(), request("/api/stats", Some("test-token"))).await,
+            axum::http::StatusCode::UNAUTHORIZED
+        );
     }
 
     #[tokio::test]
     async fn api_accepts_valid_token() {
         let app = test_app();
-        let status = call(app.clone(), request("/api/stats", Some("Bearer test-token"))).await;
+        let status = call(
+            app.clone(),
+            request("/api/stats", Some("Bearer test-token")),
+        )
+        .await;
         assert_ne!(status, axum::http::StatusCode::UNAUTHORIZED);
     }
 

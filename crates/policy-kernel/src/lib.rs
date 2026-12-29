@@ -293,10 +293,15 @@ pub fn is_loopback(host: &str) -> bool {
         return true;
     }
     let hb = host.as_bytes();
-    if hb.len() < 4 || !eq_ci_bytes(match hb.get(..4) {
-        Some(prefix) => prefix,
-        None => return false,
-    }, b"127.") {
+    if hb.len() < 4
+        || !eq_ci_bytes(
+            match hb.get(..4) {
+                Some(prefix) => prefix,
+                None => return false,
+            },
+            b"127.",
+        )
+    {
         return false;
     }
     let rest = match host.get(4..) {
@@ -334,7 +339,10 @@ pub fn is_loopback(host: &str) -> bool {
 
 /// Strip one matching pair of surrounding `[` `]`, if present.
 fn strip_brackets(host: &str) -> &str {
-    if host.len() >= 2 && host.as_bytes().first() == Some(&b'[') && host.as_bytes().last() == Some(&b']') {
+    if host.len() >= 2
+        && host.as_bytes().first() == Some(&b'[')
+        && host.as_bytes().last() == Some(&b']')
+    {
         match host.get(1..host.len() - 1) {
             Some(inner) => inner,
             None => host,
