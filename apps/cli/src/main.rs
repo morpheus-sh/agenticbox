@@ -4722,6 +4722,9 @@ fn main() -> Result<()> {
     let cli = Cli::parse();
     let client = Client::builder().timeout(Duration::from_secs(30)).build()?;
     let config = load_config().unwrap_or_default();
+    let base = get_daemon_url(&config, &cli.url)
+        .trim_end_matches('/')
+        .to_string();
 
     match cli.command {
         Commands::Setup {
@@ -4740,61 +4743,31 @@ fn main() -> Result<()> {
             network,
             domains,
             watch,
-        } => {
-            let base = get_daemon_url(&config, &cli.url)
-                .trim_end_matches('/')
-                .to_string();
-            cmd_deploy(
-                &client,
-                &base,
-                name,
-                provider,
-                model,
-                api_key_env,
-                terminal,
-                fs,
-                browser,
-                network,
-                domains,
-                watch,
-            )?
-        }
-        Commands::List { json } => {
-            let base = get_daemon_url(&config, &cli.url)
-                .trim_end_matches('/')
-                .to_string();
-            cmd_list(&client, &base, json)?
-        }
-        Commands::Get { id, json } => {
-            let base = get_daemon_url(&config, &cli.url)
-                .trim_end_matches('/')
-                .to_string();
-            cmd_get(&client, &base, id, json)?
-        }
-        Commands::Logs { id, follow } => {
-            let base = get_daemon_url(&config, &cli.url)
-                .trim_end_matches('/')
-                .to_string();
-            cmd_logs(&client, &base, id, follow)?
-        }
-        Commands::Stop { id } => {
-            let base = get_daemon_url(&config, &cli.url)
-                .trim_end_matches('/')
-                .to_string();
-            cmd_stop(&client, &base, id)?
-        }
+        } => cmd_deploy(
+            &client,
+            &base,
+            name,
+            provider,
+            model,
+            api_key_env,
+            terminal,
+            fs,
+            browser,
+            network,
+            domains,
+            watch,
+        )?,
+        Commands::List { json } => cmd_list(&client, &base, json)?,
+        Commands::Get { id, json } => cmd_get(&client, &base, id, json)?,
+        Commands::Logs { id, follow } => cmd_logs(&client, &base, id, follow)?,
+        Commands::Stop { id } => cmd_stop(&client, &base, id)?,
         Commands::Rm { id: _ } => {
             println!(
                 "{} Not yet implemented (needs daemon DELETE endpoint)",
                 warn()
             );
         }
-        Commands::Health => {
-            let base = get_daemon_url(&config, &cli.url)
-                .trim_end_matches('/')
-                .to_string();
-            cmd_health(&client, &base)?
-        }
+        Commands::Health => cmd_health(&client, &base)?,
         Commands::Run {
             name,
             command,
@@ -4813,9 +4786,6 @@ fn main() -> Result<()> {
             cpus,
             model,
         } => {
-            let base = get_daemon_url(&config, &cli.url)
-                .trim_end_matches('/')
-                .to_string();
             let mounts: Vec<(String, String)> = mount
                 .iter()
                 .map(|m| parse_mount_spec(m))
