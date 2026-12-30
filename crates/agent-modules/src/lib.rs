@@ -1,15 +1,9 @@
 //! Modules: opt-in, additive behaviour for the agent loop.
 //!
-//! A module is a named object with two hooks:
-//!
-//! * [`Module::before_tool`] — return `Some(reason)` to block a tool call
-//!   before it reaches the guards. Returning `None` lets it proceed.
-//! * [`Module::after_tool`] — observe a completed tool call (allowed or
-//!   blocked). Return value is ignored; modules cannot rewrite results.
-//!
-//! Both hooks default to no-ops, so a module implements only what it needs.
-//! Modules cannot grant permissions: the guards still run after every
-//! `before_tool` check, and a module can only deny more, never allow more.
+//! A module has two hooks: [`Module::before_tool`] returns `Some(reason)` to block a call
+//! before the guards (or `None` to let it proceed); [`Module::after_tool`] observes a
+//! completed call. Modules cannot grant permissions — the guards still run, and a module
+//! can only deny more, never allow more.
 
 use serde_json::Value;
 
@@ -56,8 +50,7 @@ impl ModuleRegistry {
         Self::default()
     }
 
-    /// Register a module. Names are unique; a duplicate is rejected so a
-    /// misconfigured list fails loudly instead of silently shadowing.
+    /// Register a module; names are unique, a duplicate is rejected so misconfiguration fails loudly.
     pub fn register(&mut self, module: Box<dyn Module>) -> Result<(), String> {
         let name = module.name().to_string();
         if self.modules.iter().any(|m| m.name() == name) {
@@ -67,9 +60,7 @@ impl ModuleRegistry {
         Ok(())
     }
 
-    /// Register a module, panicking on a duplicate name.
-    ///
-    /// For tests and callers that statically control the list.
+    /// Register a module, panicking on a duplicate name (for tests and statically controlled lists).
     pub fn with(mut self, module: Box<dyn Module>) -> Self {
         self.register(module)
             .unwrap_or_else(|e| panic!("module registry: {e}"));
@@ -100,26 +91,19 @@ impl ModuleRegistry {
     }
 }
 
-/// A module shipped inside the binary, constructible by name from a manifest.
-///
-/// Adding a feature means adding one entry to [`BUILTIN`] and one file; the
-/// loop and its callers do not change. A module that fails its own
-/// construction is a load error, never a silent skip.
+/// A module shipped inside the binary, constructible by name from a manifest. Adding a feature
+/// means one [`BUILTIN`] entry + one file; a module that fails construction is a load error, never a silent skip.
 pub struct ModuleSpec {
     pub name: &'static str,
     pub build: fn() -> Box<dyn Module>,
 }
 
-/// Built-in modules, selectable from an agent manifest's `[modules]` table.
-///
-/// Empty for now: the registry contract is in place, and the first real
-/// module lands here as one line plus one file.
+/// Built-in modules, selectable from an agent manifest's `[modules]` table. Empty for now —
+/// the registry contract is in place; the first real module lands here as one line plus one file.
 pub const BUILTIN: &[ModuleSpec] = &[];
 
-/// Resolve a manifest's module selection into a registry.
-///
-/// `enable` may only name modules present in [`BUILTIN`]; unknown names are
-/// an error. `disable` removes a module from the result.
+/// Resolve a manifest's module selection into a registry. `enable` may only name modules in
+/// [`BUILTIN`] (unknown names are an error); `disable` removes a module from the result.
 pub fn from_selection(enable: &[String], disable: &[String]) -> Result<ModuleRegistry, String> {
     let mut reg = ModuleRegistry::new();
     for name in enable {

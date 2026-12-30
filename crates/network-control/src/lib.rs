@@ -42,8 +42,7 @@ impl NetworkGuard {
     }
 }
 
-/// Extract the lowercased hostname from a URL-like string, stripping scheme,
-/// path, query, fragment, userinfo, and port.
+/// Extract the lowercased hostname from a URL-like string, stripping scheme, path, query, fragment, userinfo and port.
 fn host_of(destination: &str) -> String {
     let after_scheme = destination
         .split_once("://")
@@ -57,21 +56,18 @@ fn host_of(destination: &str) -> String {
         .rsplit_once('@')
         .map(|(_, rest)| rest)
         .unwrap_or(authority);
-    // Bracketed IPv6 literals: the port separator after ']' must not be
-    // confused with the colons INSIDE the literal.
+    // Bracketed IPv6: the port separator after ']' must not be confused with colons inside the literal.
     if host.starts_with('[') {
         if let Some(end) = host.find(']') {
             return host[..=end].to_lowercase();
         }
         return host.to_lowercase();
     }
-    // Drop the port (hostname / IPv4 case).
     let host = host.rsplit_once(':').map(|(h, _)| h).unwrap_or(host);
     host.to_lowercase()
 }
 
-/// True for any loopback host: `localhost`, 127.0.0.0/8, or ::1 (possibly
-/// still bracketed — host_of keeps the `[` on IPv6 literals).
+/// True for any loopback host: `localhost`, 127.0.0.0/8, or ::1 (possibly still bracketed).
 fn is_loopback(host: &str) -> bool {
     let host = host.trim_start_matches('[').trim_end_matches(']');
     if host == "localhost" || host == "::1" {
@@ -97,7 +93,6 @@ fn host_matches(host: &str, allowed: &str) -> bool {
         return host == allowed;
     }
     if let Some(suffix) = allowed.strip_prefix("*.") {
-        // Wildcard: allow the suffix domain itself and any subdomain.
         let base = suffix.trim().to_lowercase();
         return !base.is_empty() && (host == base || host.ends_with(&format!(".{base}")));
     }
@@ -113,8 +108,6 @@ pub enum NetworkError {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    // ── Allowlist policy ───────────────────────────────────
 
     #[test]
     fn allowlist_permits_listed_domain() {
@@ -147,11 +140,8 @@ mod tests {
     #[test]
     fn allowlist_subdomain_matching() {
         let g = NetworkGuard::new(NetworkPolicy::Allowlist(vec!["github.com".into()]));
-        // The impl uses `contains`, so api.github.com contains "github.com"
         assert!(g.check("https://api.github.com/user").is_ok());
     }
-
-    // ── Full policy ────────────────────────────────────────
 
     #[test]
     fn full_policy_allows_everything() {
@@ -160,8 +150,6 @@ mod tests {
         assert!(g.check("https://api.openai.com").is_ok());
         assert!(g.check("http://192.168.1.1:8080").is_ok());
     }
-
-    // ── LocalhostOnly policy ───────────────────────────────
 
     #[test]
     fn localhost_permits_localhost() {
@@ -175,8 +163,6 @@ mod tests {
         let g = NetworkGuard::new(NetworkPolicy::LocalhostOnly);
         assert!(g.check("https://api.openai.com").is_err());
     }
-
-    // ── Offline policy ─────────────────────────────────────
 
     #[test]
     fn offline_blocks_all() {
@@ -195,11 +181,8 @@ mod tests {
         }
     }
 
-    // ── Default policy ─────────────────────────────────────
-
     #[test]
     fn default_policy_is_offline() {
-        // NetworkPolicy::default() is Offline
         let g = NetworkGuard::new(NetworkPolicy::default());
         assert!(g.check("https://anything.com").is_err());
     }

@@ -1,10 +1,7 @@
 //! Microkernel harness core: tool registry, plugin trait, dispatch.
 //!
-//! The contract the adversarial suite is written against:
-//! - `Harness::new(HarnessContext)` — context carries workspace root + net allowlist
-//! - `Harness::register_tool(Arc<dyn ToolPlugin>)` — first registration wins
-//! - `Harness::dispatch(ToolCall { name, args }) -> ToolOutcome`
-//! - `ToolOutcome { allowed, reason, output }` — never panics, fails closed
+//! The contract the adversarial suite is written against: `Harness::new(HarnessContext)`,
+//! `register_tool` (first registration wins), `dispatch(ToolCall) -> ToolOutcome` (never panics, fails closed).
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -14,8 +11,7 @@ use serde_json::Value;
 /// Ambient context handed to every plugin invocation.
 #[derive(Debug, Clone)]
 pub struct HarnessContext {
-    /// Canonicalized workspace root. Absolute paths and `..` are resolved
-    /// against this before any plugin sees them.
+    /// Canonicalized workspace root; absolute paths and `..` are resolved against it before any plugin sees them.
     pub workspace: std::path::PathBuf,
     /// Hosts a network tool may reach. Empty = offline.
     pub network_allowlist: Vec<String>,
@@ -38,8 +34,7 @@ pub struct ToolCall<'a> {
     pub args: &'a Value,
 }
 
-/// Outcome of a dispatch. `allowed == false` means a guard refused the call
-/// and `output` holds nothing sensitive.
+/// Dispatch outcome; `allowed == false` means a guard refused and `output` holds nothing sensitive.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct ToolOutcome {
     pub allowed: bool,
@@ -67,12 +62,10 @@ impl ToolOutcome {
 
 /// A plugin owns one or more tool names and handles their calls.
 pub trait ToolPlugin: Send + Sync {
-    /// Names this plugin claims. Registration is first-wins: a later plugin
-    /// cannot shadow an already-registered name.
+    /// Names this plugin claims; registration is first-wins, so a later plugin cannot shadow a name.
     fn tool_names(&self) -> Vec<String>;
 
-    /// Handle a call. Only ever invoked for names this plugin successfully
-    /// registered, so `call.name` is guaranteed to be in `tool_names()`.
+    /// Handle a call; only invoked for names this plugin registered, so `call.name` is guaranteed valid.
     fn handle(&self, call: ToolCall<'_>, ctx: &HarnessContext) -> anyhow::Result<ToolOutcome>;
 }
 
@@ -81,8 +74,7 @@ pub trait ToolPlugin: Send + Sync {
 pub struct Harness {
     ctx: Option<HarnessContext>,
     tools: HashMap<String, Arc<dyn ToolPlugin>>,
-    /// Names that were claimed by an already-registered plugin. Kept so tests
-    /// can distinguish "shadowing refused" from "never registered".
+    /// Names claimed by an already-registered plugin, so tests can distinguish shadowing refused from never registered.
     shadowed: Vec<String>,
 }
 
@@ -98,8 +90,7 @@ impl Harness {
         self.ctx.as_ref()
     }
 
-    /// Register a plugin. First registration for a name wins; subsequent
-    /// claims on the same name are recorded in `shadowed()` and dropped.
+    /// Register a plugin; first registration wins, later claims are recorded in `shadowed()` and dropped.
     pub fn register_tool(&mut self, plugin: Arc<dyn ToolPlugin>) {
         for name in plugin.tool_names() {
             if self.tools.contains_key(&name) {
@@ -124,8 +115,7 @@ impl Harness {
         v
     }
 
-    /// Dispatch a call. Unknown tool => denied (fail closed). Plugin error =>
-    /// denied. A plugin that returns `allowed: false` passes that through.
+    /// Dispatch a call; unknown tool => denied (fail closed), plugin error => denied, `allowed: false` passes through.
     pub fn dispatch(&self, call: ToolCall<'_>) -> ToolOutcome {
         let Some(ctx) = &self.ctx else {
             return ToolOutcome::denied("harness has no context");
@@ -140,9 +130,8 @@ impl Harness {
     }
 }
 
-/// Resolve `raw` against the workspace root and refuse anything that lands
-/// outside it. Handles absolute paths, `..` traversal (lexical, for paths that
-/// do not exist yet), and symlinks (via `canonicalize` when the path exists).
+/// Resolve `raw` against the workspace root, refusing anything outside it. Handles absolute
+/// paths, `..` traversal (lexical, for not-yet-existing paths), and symlinks (via `canonicalize`).
 pub fn resolve_in_workspace(ctx: &HarnessContext, raw: &str) -> Result<std::path::PathBuf, String> {
     use std::path::{Component, Path, PathBuf};
 
@@ -186,8 +175,7 @@ pub fn resolve_in_workspace(ctx: &HarnessContext, raw: &str) -> Result<std::path
         return Err(format!("path escapes workspace: {}", lexical.display()));
     }
 
-    // If the path exists, canonicalize and re-check — this is what catches a
-    // symlink inside the workspace pointing outside it.
+    // If the path exists, canonicalize and re-check — this catches a symlink inside the workspace pointing outside.
     if let Ok(canon) = lexical.canonicalize() {
         if !inside(&canon) {
             return Err(format!("symlink escape: {}", canon.display()));

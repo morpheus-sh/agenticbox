@@ -1,20 +1,11 @@
-//! Integration tests for the `agenticbox` CLI binary.
-//!
-//! These tests spawn the actual compiled binary and verify its behavior:
-//! - `run demo` produces expected output
-//! - `agents` lists available agents
-//! - `init` creates a manifest file
-//! - `--help` and `--version` work
+//! Integration tests for the `agenticbox` CLI binary: demo output, agent listing,
+//! init, and --help/--version — all spawning the actual compiled binary.
 
 use std::path::PathBuf;
 use std::process::Command;
 
-/// Path to the compiled `agenticbox` binary.
-///
-/// `CARGO_BIN_EXE_agenticbox` is set by Cargo to an absolute path and respects
-/// `CARGO_TARGET_DIR`, a non-default `--target-dir`, and cross-compilation
-/// targets. Reconstructing `<workspace>/target/debug` by hand breaks in all
-/// three cases.
+/// Path to the compiled binary via `CARGO_BIN_EXE_agenticbox` (set by Cargo; respects
+/// CARGO_TARGET_DIR and cross targets — hand-reconstructing target/debug breaks).
 fn binary() -> PathBuf {
     PathBuf::from(env!("CARGO_BIN_EXE_agenticbox"))
 }
@@ -53,8 +44,6 @@ fn test_run_demo_output() {
 
     assert!(output.status.success(), "agenticbox run demo failed");
     let stdout = String::from_utf8_lossy(&output.stdout);
-
-    // Verify the demo shows the expected permission guard output
     assert!(stdout.contains("AgenticBox") || stdout.contains("Permission"));
     assert!(stdout.contains("BLOCKED"));
     assert!(stdout.contains("ALLOWED"));
@@ -71,7 +60,6 @@ fn test_run_demo_blocks_ssh_keys() {
         .expect("failed to run demo");
 
     let stdout = String::from_utf8_lossy(&output.stdout);
-    // SSH key access should be blocked
     assert!(stdout.contains("ssh") || stdout.contains("SSH"));
     assert!(stdout.contains("BLOCKED"));
 }
@@ -96,7 +84,6 @@ fn test_run_demo_blocks_aws_creds() {
         .expect("failed to run demo");
 
     let stdout = String::from_utf8_lossy(&output.stdout);
-    // The demo should show secret/env protection
     assert!(stdout.to_lowercase().contains("secret") || stdout.to_lowercase().contains(".env"));
 }
 
@@ -108,7 +95,6 @@ fn test_run_demo_allows_workspace_read() {
         .expect("failed to run demo");
 
     let stdout = String::from_utf8_lossy(&output.stdout);
-    // Should show an ALLOWED for reading workspace files
     assert!(stdout.contains("/workspace"));
     assert!(stdout.contains("ALLOWED"));
 }
@@ -121,7 +107,6 @@ fn test_run_demo_summary_counts() {
         .expect("failed to run demo");
 
     let stdout = String::from_utf8_lossy(&output.stdout);
-    // The demo should report blocked count
     assert!(stdout.contains("blocked") || stdout.contains("Blocked"));
 }
 
@@ -134,7 +119,6 @@ fn test_agents_command() {
 
     assert!(output.status.success(), "agenticbox agents failed");
     let stdout = String::from_utf8_lossy(&output.stdout);
-    // Should at least show the built-in demo agent
     assert!(stdout.contains("demo") || stdout.contains("agent"));
 }
 
@@ -156,12 +140,8 @@ fn test_init_creates_manifest() {
         std::env::temp_dir().join(format!("agenticbox-test-init-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&temp_dir).expect("failed to create temp dir");
 
-    // The init command writes to ~/.agenticbox/agents/<name>/agent.toml
-    // which is not in the temp dir — so we test via HOME override
-    // This is a smoke test; verifying the file creation in a real HOME is risky
-    // Instead, we verify the binary accepts the args without crashing
-
-    // Use a unique agent name to avoid collisions
+    // Smoke test via HOME override: init writes to ~/.agenticbox/agents/<name>/agent.toml
+    // (a real HOME), so we only verify the binary accepts the args without crashing.
     let agent_name = format!(
         "test-agent-{}",
         uuid::Uuid::new_v4().to_string().split('-').next().unwrap()
@@ -179,11 +159,10 @@ fn test_init_creates_manifest() {
         Ok(o) => {
             let stdout = String::from_utf8_lossy(&o.stdout);
             let _stderr = String::from_utf8_lossy(&o.stderr);
-            // Either it succeeded and created the manifest, or it failed gracefully
+            // Either it succeeded and created the manifest, or it failed gracefully.
             if o.status.success() {
                 assert!(stdout.contains("Created agent manifest") || stdout.contains("✓"));
             }
-            // No panic — binary didn't crash
         }
         Err(e) => {
             // Binary might not be built yet — skip rather than fail
@@ -199,12 +178,10 @@ fn test_run_with_no_args_shows_usage() {
         .output()
         .expect("failed to run agenticbox run");
 
-    // Should fail gracefully with usage info
     let stderr = String::from_utf8_lossy(&output.stderr);
     let stdout = String::from_utf8_lossy(&output.stdout);
     let combined = format!("{}\n{}", stdout, stderr);
 
-    // Either non-zero exit with error message, or help text
     assert!(
         !output.status.success()
             || combined.contains("Usage")

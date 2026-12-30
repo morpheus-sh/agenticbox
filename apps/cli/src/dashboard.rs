@@ -1,17 +1,7 @@
 //! `agenticbox dashboard` — local HTTP server for the audit log web dashboard.
 //!
-//! Serves the static dashboard HTML and exposes REST API endpoints for
-//! querying the audit log. This is Phase 2 of the web dashboard — a
-//! self-contained local server that makes the audit log accessible via
-//! browser without manual file loading.
-//!
-//! ## Usage
-//!
-//! ```bash
-//! agenticbox dashboard
-//! # → Dashboard running at http://127.0.0.1:8081
-//! #   Open in browser to see the audit log viewer
-//! ```
+//! Serves the static dashboard HTML and a REST API for querying the audit log
+//! (Phase 2 of the web dashboard), on `127.0.0.1:8081` by default.
 
 use anyhow::Result;
 use audit_log::{AuditEntry, AuditLogger};
@@ -33,8 +23,7 @@ fn secret_matches(presented: &str, expected: &str) -> bool {
     a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
 }
 
-/// Bearer token the dashboard requires. Generated once per process and
-/// printed on startup so a same-user terminal can copy it; never reused.
+/// Bearer token the dashboard requires. Generated once per process and printed on startup; never reused.
 fn dashboard_token() -> String {
     format!(
         "{}{}",
@@ -132,10 +121,8 @@ struct VerifyResponse {
     error: Option<String>,
 }
 
-/// Start the dashboard HTTP server.
-///
-/// Serves the static dashboard HTML and exposes REST API endpoints for
-/// querying the audit log. Runs on `127.0.0.1:8081` by default.
+/// Start the dashboard HTTP server, serving the static dashboard HTML and a REST API
+/// for querying the audit log. Runs on `127.0.0.1:8081` by default.
 pub async fn serve_dashboard(_port: u16) -> anyhow::Result<()> {
     let audit_path = audit_log::default_audit_log_path();
     let token = match std::env::var("AGENTICBOX_DASHBOARD_TOKEN") {
@@ -147,8 +134,7 @@ pub async fn serve_dashboard(_port: u16) -> anyhow::Result<()> {
         token: token.clone(),
     });
 
-    // No permissive CORS: the dashboard is same-origin only, and every /api
-    // route requires the bearer token so a page in another tab cannot read it.
+    // No permissive CORS: same-origin only, and every /api route requires the bearer token.
     let app = axum::Router::new()
         .route("/", get(index_handler))
         .route("/api/entries", get(entries_handler))
@@ -174,7 +160,6 @@ pub async fn serve_dashboard(_port: u16) -> anyhow::Result<()> {
 
 /// Serve the dashboard HTML.
 async fn index_handler() -> Html<String> {
-    // Embed the dashboard HTML directly
     Html(DASHBOARD_HTML.to_string())
 }
 
@@ -282,7 +267,6 @@ async fn sessions_handler(
         .read_all()
         .map_err(|e| (axum::http::StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
 
-    // Group entries by session_id
     let mut session_map: std::collections::HashMap<String, Vec<&AuditEntry>> =
         std::collections::HashMap::new();
     for entry in &all {
@@ -352,8 +336,7 @@ async fn verify_handler(
     }
 }
 
-/// The embedded dashboard HTML. This is the same as `public/dashboard/index.html`
-/// but with an added "Connect to API" mode that fetches from the local server.
+/// The embedded dashboard HTML — same as `public/dashboard/index.html` plus a "Connect to API" mode.
 const DASHBOARD_HTML: &str = include_str!("../../../public/dashboard/index.html");
 
 #[cfg(test)]

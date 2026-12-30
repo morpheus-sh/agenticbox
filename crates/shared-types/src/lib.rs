@@ -4,11 +4,8 @@ use uuid::Uuid;
 
 pub type SessionId = Uuid;
 
-/// Persistent identity for an agent — survives across sessions.
-///
-/// Every agent identity has a unique UUID, a human-readable name, an
-/// optional vertical template reference, and a status that governs
-/// whether new sessions can be started.
+/// Persistent identity for an agent — survives across sessions: unique UUID, name,
+/// optional template reference, and a status governing whether new sessions can start.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AgentIdentity {
     pub id: Uuid,
@@ -19,12 +16,8 @@ pub struct AgentIdentity {
     pub status: IdentityStatus,
 }
 
-/// Lifecycle status of an agent identity.
-///
-/// Active identities operate normally. Monitored identities require
-/// human approval to start new sessions. Suspended identities cannot
-/// start sessions. Revoked identities have their credentials rotated
-/// and sessions killed.
+/// Lifecycle status of an agent identity: Active runs normally, Monitored needs human approval
+/// to start sessions, Suspended cannot start sessions, Revoked gets credentials rotated + sessions killed.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
 pub enum IdentityStatus {
     #[default]
@@ -34,12 +27,8 @@ pub enum IdentityStatus {
     Revoked,
 }
 
-/// A credential bound to an agent identity.
-///
-/// The credential value is encrypted and stored in the daemon's
-/// database. The agent process receives the value as an environment
-/// variable or file at container start, but never sees the credential
-/// store itself.
+/// A credential bound to an agent identity. The value is encrypted in the daemon's database;
+/// the agent receives it as an env var or file at container start, never seeing the credential store.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CredentialBinding {
     pub id: Uuid,
@@ -71,8 +60,7 @@ pub struct Session {
     pub model_config: ModelConfig,
     pub permissions: PermissionSet,
     pub status: SessionStatus,
-    /// Optional reference to a persistent agent identity.
-    /// When set, the session is attributed to this identity in the audit log.
+    /// Optional persistent agent identity; when set, the session is attributed to it in the audit log.
     #[serde(default)]
     pub identity_id: Option<Uuid>,
 }
@@ -167,8 +155,6 @@ pub struct ChatMessage {
 mod tests {
     use super::*;
 
-    // ── ModelConfig ────────────────────────────────────────
-
     #[test]
     fn model_config_default_values() {
         let cfg = ModelConfig::default();
@@ -194,8 +180,6 @@ mod tests {
         assert_eq!(deserialized.base_url, cfg.base_url);
     }
 
-    // ── FsPermission ───────────────────────────────────────
-
     #[test]
     fn fs_permission_default_is_deny() {
         let fs = FsPermission::default();
@@ -219,8 +203,6 @@ mod tests {
         let fs: FsPermission = serde_json::from_str("\"readWrite\"").unwrap();
         assert!(matches!(fs, FsPermission::ReadWrite));
     }
-
-    // ── NetworkPolicy ──────────────────────────────────────
 
     #[test]
     fn network_policy_default_is_offline() {
@@ -253,8 +235,6 @@ mod tests {
         }
     }
 
-    // ── PermissionSet ──────────────────────────────────────
-
     #[test]
     fn permission_set_default_values() {
         let ps = PermissionSet::default();
@@ -283,8 +263,6 @@ mod tests {
         }
     }
 
-    // ── SessionStatus ──────────────────────────────────────
-
     #[test]
     fn session_status_serde_roundtrip() {
         let json = serde_json::to_string(&SessionStatus::Running).unwrap();
@@ -293,8 +271,6 @@ mod tests {
         let status: SessionStatus = serde_json::from_str("\"Paused\"").unwrap();
         assert!(matches!(status, SessionStatus::Paused));
     }
-
-    // ── Full Session roundtrip ─────────────────────────────
 
     #[test]
     fn session_full_serde_roundtrip() {
@@ -406,8 +382,6 @@ mod tests {
         assert_eq!(deserialized.credential_type, CredentialType::Env);
         assert!(deserialized.rotated_at.is_none());
     }
-
-    // ── ToolCall / ToolResult ──────────────────────────────
 
     #[test]
     fn tool_call_serde() {

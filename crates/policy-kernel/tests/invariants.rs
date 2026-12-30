@@ -1,6 +1,5 @@
-//! Invariant tests for the verified core. Each test corresponds to one stated
-//! invariant in `docs/policy-kernel.md`; these are the executable versions of
-//! the claims a proof assistant would be asked to discharge.
+//! Invariant tests for the verified core: each test is the executable version of one
+//! stated invariant in `docs/policy-kernel.md`.
 
 use policy_kernel::{
     decide, host_matches, host_of, is_loopback, Action, FsAccess, Grants, Network, Reason, Verdict,
@@ -112,11 +111,8 @@ fn allow_never_carries_a_reason() {
     }
 }
 
-/// Invariant 3: grants order is respected - a stronger grant set never turns an
-/// allow into a deny (equivalently, by contrapositive: if the strong set
-/// denies, every weaker set denies).
-///
-/// `weakens(w, s)` reads "w is no stronger than s".
+/// Invariant 3: a stronger grant set never turns an allow into a deny (contrapositive:
+/// if the strong set denies, every weaker set denies). `weakens(w, s)` = "w is no stronger than s".
 #[test]
 fn allow_is_monotone_under_strengthening() {
     let weakens = |w: &Grants, s: &Grants| -> bool {
@@ -144,20 +140,16 @@ fn allow_is_monotone_under_strengthening() {
     }
 }
 
-/// `w` is no stronger than `s` on the network lattice.
-///
-/// The network grant is *not* a total order: `LocalhostOnly` and `Allowlist`
-/// are only comparable when the allowlist actually covers localhost. Comparing
-/// by rank would be wrong (an empty allowlist denies more than
-/// `LocalhostOnly` while "ranking" higher), so the relation is spelled out.
+/// `w` is no stronger than `s` on the network lattice. The grant is *not* a total order:
+/// `LocalhostOnly` and `Allowlist` are comparable only when the allowlist covers localhost,
+/// so the relation is spelled out instead of compared by rank.
 fn network_no_stronger(w: &Network, s: &Network) -> bool {
     match (w, s) {
         (Network::Offline, _) => true,
         (_, Network::Full) => true,
         (Network::LocalhostOnly, Network::LocalhostOnly) => true,
         (Network::Allowlist(wl), Network::Allowlist(sl)) => wl.iter().all(|e| sl.contains(e)),
-        // LocalhostOnly is a subset of an allowlist that covers both loopback
-        // spellings.
+        // LocalhostOnly ⊆ an allowlist covering both loopback spellings.
         (Network::LocalhostOnly, Network::Allowlist(sl)) => {
             sl.iter().any(|e| host_matches("localhost", e))
                 && sl.iter().any(|e| host_matches("127.0.0.1", e))
@@ -196,9 +188,8 @@ fn allowlist_allow_has_a_witness() {
     }
 }
 
-/// Invariant 5: LocalhostOnly covers exactly the loopback set - no
-/// subdomains, no lookalikes. The set is `localhost`, any `127.x.y.z`, and
-/// the IPv6 loopback `::1` (bracketed or bare).
+/// Invariant 5: LocalhostOnly covers exactly the loopback set — `localhost`, any `127.x.y.z`,
+/// and `::1` (bracketed or bare); no subdomains, no lookalikes.
 #[test]
 fn localhost_only_is_exact() {
     let g = Grants {
@@ -271,8 +262,7 @@ fn unknown_actions_deny() {
     }
 }
 
-/// `fs:append` and `fs:delete` mirror `fs:write`: allowed only under
-/// `ReadWrite`, same deny reason otherwise.
+/// `fs:append` and `fs:delete` mirror `fs:write`: allowed only under `ReadWrite`.
 #[test]
 fn append_delete_mirror_write() {
     for action in [Action::FsAppend, Action::FsDelete] {

@@ -11,8 +11,7 @@ use sandbox_core::SandboxManager;
 use session_manager::SessionManager;
 use shared_types::{CreateSessionRequest, SessionStatus};
 
-/// Bearer token the daemon requires. `AGENTICBOX_TOKEN` if set, otherwise a
-/// freshly generated random token printed once at startup.
+/// Bearer token: `AGENTICBOX_TOKEN` if set, else a random token printed at startup.
 fn daemon_token() -> String {
     match std::env::var("AGENTICBOX_TOKEN") {
         Ok(t) if !t.trim().is_empty() => t.trim().to_string(),
@@ -43,8 +42,7 @@ fn secret_matches(presented: &str, expected: &str) -> bool {
     a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
 }
 
-/// Rejects requests without a valid bearer token (header or `?token=` for the
-/// WebSocket upgrade, which browsers cannot attach headers to).
+/// Rejects requests without a valid bearer token (`?token=` allowed for WebSocket upgrades).
 async fn require_token(
     State(state): State<AppState>,
     req: axum::extract::Request,
@@ -109,8 +107,7 @@ async fn main() -> anyhow::Result<()> {
         .merge(protected)
         .with_state(state);
 
-    // Bind to loopback by default — the daemon must not be reachable from the
-    // network. Override with AGENTICBOX_BIND_ADDR for trusted deployments.
+    // Loopback by default — the daemon must not be network-reachable; override with AGENTICBOX_BIND_ADDR.
     let bind_addr =
         std::env::var("AGENTICBOX_BIND_ADDR").unwrap_or_else(|_| "127.0.0.1:8080".to_string());
     let listener = tokio::net::TcpListener::bind(&bind_addr).await?;

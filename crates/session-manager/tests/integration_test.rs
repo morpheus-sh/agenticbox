@@ -1,7 +1,6 @@
 use session_manager::SessionManager;
 use shared_types::{FsPermission, ModelConfig, NetworkPolicy, PermissionSet, SessionStatus};
 
-/// Helper: create a PermissionSet with reasonable defaults for testing.
 fn test_perms() -> PermissionSet {
     PermissionSet {
         terminal: true,
@@ -11,7 +10,6 @@ fn test_perms() -> PermissionSet {
     }
 }
 
-/// Helper: create a ModelConfig for testing.
 fn test_model() -> ModelConfig {
     ModelConfig {
         provider: "openai".into(),
@@ -36,7 +34,6 @@ async fn create_and_retrieve_session() {
     assert_eq!(session.name, "test-agent");
     assert!(matches!(session.status, SessionStatus::Creating));
 
-    // Retrieve by ID
     let retrieved = mgr.get(session.id).await.expect("query failed");
     assert!(retrieved.is_some());
     let retrieved = retrieved.unwrap();
@@ -65,14 +62,12 @@ async fn create_multiple_and_list() {
     let sessions = mgr.list().await.expect("list failed");
     assert_eq!(sessions.len(), 3);
 
-    // List is ordered by created_at DESC — most recent first
-    // All created within the same timestamp window, so just verify all are present
+    // Ordered by created_at DESC; all in the same timestamp window, so just verify presence.
     let names: Vec<&str> = sessions.iter().map(|s| s.name.as_str()).collect();
     assert!(names.contains(&"agent-1"));
     assert!(names.contains(&"agent-2"));
     assert!(names.contains(&"agent-3"));
 
-    // Verify all IDs are unique
     let ids: Vec<_> = sessions.iter().map(|s| s.id).collect();
     assert_eq!(ids.len(), 3);
     assert_ne!(s1.id, s2.id);
@@ -99,10 +94,8 @@ async fn update_session_status() {
         .await
         .unwrap();
 
-    // Initially Creating
     assert!(matches!(session.status, SessionStatus::Creating));
 
-    // Transition to Running
     mgr.update_status(session.id, SessionStatus::Running)
         .await
         .expect("update failed");
@@ -110,7 +103,6 @@ async fn update_session_status() {
     let updated = mgr.get(session.id).await.unwrap().unwrap();
     assert!(matches!(updated.status, SessionStatus::Running));
 
-    // Transition to Paused
     mgr.update_status(session.id, SessionStatus::Paused)
         .await
         .unwrap();
@@ -118,7 +110,6 @@ async fn update_session_status() {
     let updated = mgr.get(session.id).await.unwrap().unwrap();
     assert!(matches!(updated.status, SessionStatus::Paused));
 
-    // Transition to Destroyed
     mgr.update_status(session.id, SessionStatus::Destroyed)
         .await
         .unwrap();
