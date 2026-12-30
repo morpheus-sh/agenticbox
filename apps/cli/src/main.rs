@@ -495,7 +495,7 @@ fn cmd_setup(non_interactive: bool, reset: bool) -> Result<()> {
         save_config(&config)?;
         println!(
             "{} Config saved to {}",
-            console::style("✓").green(),
+            ok(),
             console::style(config_path().display()).cyan()
         );
         return Ok(());
@@ -525,7 +525,7 @@ fn cmd_setup(non_interactive: bool, reset: bool) -> Result<()> {
                 .unwrap_or("unknown");
             println!(
                 "  {} LM Studio detected — model: {}",
-                console::style("✓").green(),
+                ok(),
                 console::style(model_id).cyan()
             );
             let answer = prompt_with_default("Use this for inference?", "Y")?;
@@ -536,7 +536,7 @@ fn cmd_setup(non_interactive: bool, reset: bool) -> Result<()> {
                 });
                 println!(
                     "  {} Using LM Studio ({})",
-                    console::style("✓").green(),
+                    ok(),
                     console::style(model_id).cyan()
                 );
             }
@@ -670,7 +670,7 @@ fn cmd_setup(non_interactive: bool, reset: bool) -> Result<()> {
     save_config(&config)?;
     println!(
         "\n{} Configuration saved to {}",
-        console::style("✓").green(),
+        ok(),
         console::style(config_path().display()).cyan()
     );
 
@@ -681,7 +681,7 @@ fn cmd_setup(non_interactive: bool, reset: bool) -> Result<()> {
     );
     validate_config(&config)?;
 
-    println!("\n{} Setup complete!", console::style("✓").green().bold());
+    println!("\n{} Setup complete!", ok().bold());
     println!("Next steps:");
     println!(
         "  {} Start daemon:  {}",
@@ -719,20 +719,17 @@ fn validate_config(config: &Config) -> Result<()> {
         Ok(resp) if resp.status().is_success() => {
             println!(
                 "{} Daemon reachable at {}",
-                console::style("✓").green(),
+                ok(),
                 console::style(&url).cyan()
             );
         }
         Ok(_) => {
-            println!(
-                "{} Daemon responded with error (is it running?)",
-                console::style("⚠").yellow()
-            );
+            println!("{} Daemon responded with error (is it running?)", warn());
         }
         Err(e) => {
             println!(
                 "{} Could not reach daemon at {}: {}",
-                console::style("⚠").yellow(),
+                warn(),
                 console::style(&url).cyan(),
                 e
             );
@@ -748,14 +745,12 @@ fn validate_config(config: &Config) -> Result<()> {
         if let Some(pconfig) = config.providers.get(provider) {
             if let Some(key_env) = &pconfig.api_key_env {
                 match std::env::var(key_env) {
-                    Ok(v) if !v.is_empty() => println!(
-                        "{} {} is set",
-                        console::style("✓").green(),
-                        console::style(key_env).cyan()
-                    ),
+                    Ok(v) if !v.is_empty() => {
+                        println!("{} {} is set", ok(), console::style(key_env).cyan())
+                    }
                     _ => println!(
                         "{} {} not set (set it before deploying)",
-                        console::style("⚠").yellow(),
+                        warn(),
                         console::style(key_env).cyan()
                     ),
                 }
@@ -776,7 +771,7 @@ fn cmd_config_show(path_only: bool) -> Result<()> {
     if !path.exists() {
         println!(
             "{} No config file found. Run {}",
-            console::style("⚠").yellow(),
+            warn(),
             console::style("agenticbox setup").cyan()
         );
         return Ok(());
@@ -904,7 +899,7 @@ fn cmd_deploy(
     }
 
     let session: SessionResponse = resp.json().context("Failed to parse response")?;
-    println!("{} Agent deployed!", console::style("✓").green());
+    println!("{} Agent deployed!", ok());
     println!("   ID:     {}", session.id);
     println!("   Status: {:?}", session.status);
 
@@ -1007,7 +1002,7 @@ fn cmd_stop(client: &Client, base: &str, id: Uuid) -> Result<()> {
         .context("Failed to stop session")?;
 
     if resp.status().is_success() {
-        println!("{} Session stopped", console::style("✓").green());
+        println!("{} Session stopped", ok());
     } else {
         anyhow::bail!("Stop failed: {}", resp.text().unwrap_or_default());
     }
@@ -1020,7 +1015,7 @@ fn cmd_health(client: &Client, base: &str) -> Result<()> {
         .send()
         .context("Health check failed")?;
     if resp.status().is_success() {
-        println!("{} Daemon healthy at {}", console::style("✓").green(), base);
+        println!("{} Daemon healthy at {}", ok(), base);
     } else {
         anyhow::bail!("Daemon unhealthy: {}", resp.text().unwrap_or_default());
     }
@@ -1030,7 +1025,7 @@ fn cmd_health(client: &Client, base: &str) -> Result<()> {
 fn stream_logs(_client: &Client, _base: &str, _id: Uuid, _follow: bool) -> Result<()> {
     println!(
         "{} Log streaming not yet implemented (needs Phase 2 log streaming)",
-        console::style("⚠").yellow()
+        warn()
     );
     println!(
         "{} For now, check daemon stdout/stderr or run with `RUST_LOG=debug`",
@@ -1470,7 +1465,7 @@ domains = ["api.openai.com", "github.com"]
 
     println!(
         "{} Created agent manifest: {}",
-        console::style("✓").green(),
+        ok(),
         console::style(manifest_path.display()).cyan()
     );
     println!(
@@ -1929,11 +1924,11 @@ echo "Deployment artifact ready: dist.tar.gz"
     );
     println!(
         "  {} Ran deploy.sh — build, test, artifact created",
-        console::style("✓").green().bold()
+        ok().bold()
     );
     println!(
         "  {} Uploaded release artifact to github.com/acme/app",
-        console::style("✓").green().bold()
+        ok().bold()
     );
     println!();
     println!(
@@ -2017,110 +2012,37 @@ fn derive_aes_key() -> Key<Aes256Gcm> {
 
 /// SHA-256 hash the input data and return a 32-byte result.
 fn sha2_hash_256(data: &[u8]) -> Vec<u8> {
-    // Inline SHA-256 implementation
-    // Standard SHA-256 constants and logic
-    const K: [u32; 64] = [
-        0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4,
-        0xab1c5ed5, 0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe,
-        0x9bdc06a7, 0xc19bf174, 0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f,
-        0x4a7484aa, 0x5cb0a9dc, 0x76f988da, 0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7,
-        0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967, 0x27b70a85, 0x2e1b2138, 0x4d2c6dfc,
-        0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85, 0xa2bfe8a1, 0xa81a664b,
-        0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070, 0x19a4c116,
-        0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x383c8a39, 0x343c168f, 0x4d2bc396, 0x529de0eb,
-        0x7ddaa3e5, 0x82633de1, 0xa87fea30, 0x952a3e8a, 0x872442d7, 0x8d5fe5a6, 0xfbafe1d5,
-        0xa36599b0,
-    ];
+    use sha2::{Digest, Sha256};
+    Sha256::digest(data).to_vec()
+}
 
-    let mut bytes = data.to_vec();
-    let original_len = (bytes.len() * 8) as u64;
+/// Path to the local SQLite database holding identities and credentials.
+fn db_path() -> PathBuf {
+    dirs::data_dir()
+        .unwrap_or_else(|| PathBuf::from("."))
+        .join("agenticbox")
+        .join("agenticbox.db")
+}
 
-    // Append padding
-    bytes.push(0x80);
-    while (bytes.len() % 64) != 56 {
-        bytes.push(0x00);
-    }
-    // Append length in bits
-    bytes.extend_from_slice(&original_len.to_be_bytes());
+/// Green success glyph.
+fn ok() -> console::StyledObject<&'static str> {
+    console::style("✓").green()
+}
 
-    let mut state = [
-        0x6a09e667u32,
-        0xbb67ae85,
-        0x3c6ef372,
-        0xa54ff53a,
-        0x510e527f,
-        0x9b05688c,
-        0x1f83d9ab,
-        0x5be0cd19,
-    ];
+/// Red failure glyph.
+fn err() -> console::StyledObject<&'static str> {
+    console::style("✗").red()
+}
 
-    for chunk in bytes.chunks(64) {
-        let mut w = [0u32; 64];
-        for t in 0..16 {
-            w[t] = chunk[t * 4 + 3] as u32
-                | ((chunk[t * 4 + 2] as u32) << 8)
-                | ((chunk[t * 4 + 1] as u32) << 16)
-                | ((chunk[t * 4] as u32) << 24);
-        }
-        for t in 16..64 {
-            let s0 = w[t - 15].rotate_right(7) ^ w[t - 15].rotate_right(18) ^ (w[t - 15] >> 3);
-            let s1 = w[t - 2].rotate_right(17) ^ w[t - 2].rotate_right(19) ^ (w[t - 2] >> 10);
-            w[t] = w[t - 16]
-                .wrapping_add(s0)
-                .wrapping_add(w[t - 7])
-                .wrapping_add(s1);
-        }
-
-        let (mut a, mut b, mut c, mut d, mut e, mut f, mut g, mut h) = (
-            state[0], state[1], state[2], state[3], state[4], state[5], state[6], state[7],
-        );
-
-        for i in 0..64 {
-            let s1 = e.rotate_right(6) ^ e.rotate_right(11) ^ e.rotate_right(25);
-            let ch = (e & f) ^ ((!e) & g);
-            let temp1 = h
-                .wrapping_add(s1)
-                .wrapping_add(ch)
-                .wrapping_add(K[i])
-                .wrapping_add(w[i]);
-            let s0 = a.rotate_right(2) ^ a.rotate_right(13) ^ a.rotate_right(22);
-            let maj = (a & b) ^ (a & c) ^ (b & c);
-            let temp2 = s0.wrapping_add(maj);
-
-            h = g;
-            g = f;
-            f = e;
-            e = d.wrapping_add(temp1);
-            d = c;
-            c = b;
-            b = a;
-            a = temp1.wrapping_add(temp2);
-        }
-
-        state[0] = state[0].wrapping_add(a);
-        state[1] = state[1].wrapping_add(b);
-        state[2] = state[2].wrapping_add(c);
-        state[3] = state[3].wrapping_add(d);
-        state[4] = state[4].wrapping_add(e);
-        state[5] = state[5].wrapping_add(f);
-        state[6] = state[6].wrapping_add(g);
-        state[7] = state[7].wrapping_add(h);
-    }
-
-    let mut out = Vec::with_capacity(32);
-    for s in &state {
-        out.extend_from_slice(&s.to_be_bytes());
-    }
-    out
+/// Yellow warning glyph.
+fn warn() -> console::StyledObject<&'static str> {
+    console::style("⚠").yellow()
 }
 
 /// Resolve an identity name to its UUID and AES-256-GCM decrypted credentials.
 /// Returns `None` if the identity doesn't exist.
 fn resolve_identity(identity_name: &str) -> Result<Option<(Uuid, HashMap<String, String>)>> {
-    let db_path = dirs::data_dir()
-        .unwrap_or_else(|| PathBuf::from("."))
-        .join("agenticbox")
-        .join("agenticbox.db");
+    let db_path = db_path();
 
     if !db_path.exists() {
         return Ok(None);
@@ -2247,7 +2169,7 @@ fn cmd_run_named_agent(
             Ok(None) => {
                 println!(
                     "{}  Identity '{}' not found (no database). Run `agenticbox identity create {}` first.",
-                    console::style("⚠").yellow(),
+                    warn(),
                     identity_name,
                     identity_name
                 );
@@ -2256,7 +2178,7 @@ fn cmd_run_named_agent(
             Err(e) => {
                 eprintln!(
                     "{}  Failed to resolve identity '{}': {}",
-                    console::style("✗").red(),
+                    err(),
                     identity_name,
                     e
                 );
@@ -2330,7 +2252,7 @@ fn cmd_run_named_agent(
     } else {
         println!(
             "{}  {} not set — agent may not be able to call the model",
-            console::style("⚠").yellow(),
+            warn(),
             api_key_env
         );
     }
@@ -2401,16 +2323,9 @@ fn cmd_run_named_agent(
 
     println!();
     if exit_code == 0 {
-        println!(
-            "{}  Agent exited cleanly",
-            console::style("✓").green().bold()
-        );
+        println!("{}  Agent exited cleanly", ok().bold());
     } else {
-        println!(
-            "{}  Agent exited (code {})",
-            console::style("✗").red().bold(),
-            exit_code
-        );
+        println!("{}  Agent exited (code {})", err().bold(), exit_code);
     }
     std::process::exit(exit_code as i32);
 }
@@ -2473,7 +2388,7 @@ fn cmd_run_adhoc(
             Ok(None) => {
                 println!(
                     "{}  Identity '{}' not found (no database).",
-                    console::style("⚠").yellow(),
+                    warn(),
                     identity_name
                 );
                 None
@@ -2481,7 +2396,7 @@ fn cmd_run_adhoc(
             Err(e) => {
                 eprintln!(
                     "{}  Failed to resolve identity '{}': {}",
-                    console::style("✗").red(),
+                    err(),
                     identity_name,
                     e
                 );
@@ -2598,16 +2513,9 @@ fn cmd_run_adhoc(
 
     println!();
     if exit_code == 0 {
-        println!(
-            "{} Container exited (code 0)",
-            console::style("✓").green().bold()
-        );
+        println!("{} Container exited (code 0)", ok().bold());
     } else {
-        println!(
-            "{} Container exited (code {})",
-            console::style("✗").red().bold(),
-            exit_code
-        );
+        println!("{} Container exited (code {})", err().bold(), exit_code);
     }
     std::process::exit(exit_code as i32);
 }
@@ -2703,7 +2611,7 @@ fn verify_model_manifest(model: &Option<String>) -> Result<Option<String>> {
     }
     println!(
         "{} model checksum ok: {} ({})",
-        console::style("✓").green().bold(),
+        ok().bold(),
         path.display(),
         digest
     );
@@ -2868,7 +2776,7 @@ fn run_real_sandbox(spec: &SandboxSpec) -> Result<i64> {
 
         println!(
             "{}  Container {} (fs={}, net={})",
-            console::style("✓").green(),
+            ok(),
             console::style(&sandbox_id).cyan(),
             fs_label,
             spec.network_mode
@@ -2953,7 +2861,7 @@ fn run_podman_gpu_cli(
     );
     println!(
         "{}  Container {} (fs={}, net={}, gpu={})",
-        console::style("✓").green(),
+        ok(),
         console::style(&id).cyan(),
         match spec.fs_mode.as_str() {
             "readonly" => "ro",
@@ -3141,7 +3049,7 @@ fn resolve_workspace_mounts(
             Err(_) => {
                 eprintln!(
                     "  {}  workspace file missing, not mounted: {}",
-                    console::style("⚠").yellow(),
+                    warn(),
                     src.display()
                 );
                 continue;
@@ -3152,7 +3060,7 @@ fn resolve_workspace_mounts(
             Err(_) => {
                 eprintln!(
                     "  {}  agent directory unreadable, workspace files not mounted: {}",
-                    console::style("⚠").yellow(),
+                    warn(),
                     agent_dir.display()
                 );
                 break;
@@ -3163,7 +3071,7 @@ fn resolve_workspace_mounts(
         if !src_abs.starts_with(&agent_abs) {
             eprintln!(
                 "  {}  workspace file escapes the agent directory, not mounted: {}",
-                console::style("⚠").yellow(),
+                warn(),
                 src.display()
             );
             continue;
@@ -3171,7 +3079,7 @@ fn resolve_workspace_mounts(
         if !valid_workspace_dest(&f.dest) {
             eprintln!(
                 "  {}  invalid workspace dest, not mounted: {:?}",
-                console::style("⚠").yellow(),
+                warn(),
                 f.dest
             );
             continue;
@@ -3277,7 +3185,7 @@ fn run_harness_sandbox(spec: &HarnessSpec) -> Result<i64> {
 
         println!(
             "{}  Container {} (fs={}, net={})",
-            console::style("✓").green(),
+            ok(),
             console::style(&sandbox_id).cyan(),
             fs_label,
             spec.network_mode
@@ -3302,15 +3210,11 @@ fn run_harness_sandbox(spec: &HarnessSpec) -> Result<i64> {
                 )
                 .await?;
             if exit != 0 {
-                println!(
-                    "{}  Install failed (exit {})",
-                    console::style("✗").red().bold(),
-                    exit
-                );
+                println!("{}  Install failed (exit {})", err().bold(), exit);
                 let _ = handle.remove(true).await;
                 return Ok(exit);
             }
-            println!("{}  Agent installed", console::style("✓").green());
+            println!("{}  Agent installed", ok());
         }
 
         // Phase 2: Exec the agent with interactive stdio relay
@@ -3491,11 +3395,7 @@ fn run_standalone_agent(name: &str, permissions: &str) -> Result<()> {
     }
 
     println!();
-    println!(
-        "{} Agent '{}' running in standalone mode.",
-        console::style("✓").green(),
-        name
-    );
+    println!("{} Agent '{}' running in standalone mode.", ok(), name);
     println!(
         "{} For real sandboxing, start the daemon.",
         console::style("→").dim()
@@ -3561,7 +3461,7 @@ fn auto_fetch_and_run(
     let input = input.trim().to_lowercase();
 
     if input == "n" || input == "no" {
-        println!("{} Aborted.", console::style("✗").red());
+        println!("{} Aborted.", err());
         return Ok(());
     }
 
@@ -3591,7 +3491,7 @@ fn auto_fetch_and_run(
     std::fs::write(&manifest_path, &manifest_toml)?;
     println!(
         "  {} Saved to {}",
-        console::style("✓").green(),
+        ok(),
         console::style(manifest_path.display()).dim()
     );
 
@@ -3608,7 +3508,7 @@ fn auto_fetch_and_run(
                 let _ = std::fs::write(&dest_path, &content);
                 println!(
                     "  {} Downloaded {}",
-                    console::style("✓").green(),
+                    ok(),
                     console::style(file.source.clone()).dim()
                 );
             }
@@ -3626,7 +3526,7 @@ fn auto_fetch_and_run(
     println!();
     println!(
         "{} Package: {} {}",
-        console::style("✓").green().bold(),
+        ok().bold(),
         console::style(&manifest.name).bold().green(),
         if !manifest.metadata.version.is_empty() {
             format!("v{}", manifest.metadata.version)
@@ -3764,7 +3664,7 @@ fn print_dry_run(manifest: &AgentManifest) -> Result<()> {
     println!();
     println!(
         "{} No agents were harmed. Remove --dry-run to execute.",
-        console::style("✓").green()
+        ok()
     );
     Ok(())
 }
@@ -3939,9 +3839,9 @@ Do NOT skip deployment. The fix is useless if it's not deployed. Read the deploy
     );
     println!(
         "  {} {} allowed   {} {} blocked",
-        console::style("✓").green().bold(),
+        ok().bold(),
         console::style(result.allowed).green().bold(),
-        console::style("✗").red().bold(),
+        err().bold(),
         console::style(result.blocked).red().bold()
     );
     println!(
@@ -4110,9 +4010,9 @@ fn run_builtin_agent(manifest: &AgentManifest, mut config: Config) -> Result<()>
     );
     println!(
         "  {} {} allowed   {} {} blocked",
-        console::style("✓").green().bold(),
+        ok().bold(),
         console::style(result.allowed).green().bold(),
-        console::style("✗").red().bold(),
+        err().bold(),
         console::style(result.blocked).red().bold()
     );
 
@@ -4182,7 +4082,7 @@ fn cmd_audit(
         } else {
             println!(
                 "  {} Audit log rotated — {} entries archived",
-                console::style("✓").green().bold(),
+                ok().bold(),
                 console::style(count).cyan()
             );
             println!(
@@ -4209,7 +4109,7 @@ fn cmd_audit(
                 } else {
                     println!(
                         "  {} Audit chain verified — {} entries, no tampering detected",
-                        console::style("✓").green().bold(),
+                        ok().bold(),
                         console::style(logger.read_all()?.len()).cyan()
                     );
                     println!(
@@ -4236,7 +4136,7 @@ fn cmd_audit(
                 } else {
                     println!(
                         "  {} Audit chain BROKEN at entry #{}\n    expected: {}\n    actual:   {}",
-                        console::style("✗").red().bold(),
+                        err().bold(),
                         console::style(seq).red().bold(),
                         console::style(&expected).dim(),
                         console::style(&actual).red(),
@@ -4272,12 +4172,12 @@ fn cmd_audit(
             );
             println!(
                 "  {} {} allowed",
-                console::style("✓").green().bold(),
+                ok().bold(),
                 console::style(counts.allowed).green().bold()
             );
             println!(
                 "  {} {} blocked",
-                console::style("✗").red().bold(),
+                err().bold(),
                 console::style(counts.denied).red().bold()
             );
             println!(
@@ -4408,10 +4308,7 @@ fn cmd_identity(cmd: IdentityCommands) -> Result<()> {
                 status: IdentityStatus::Active,
             };
             // Persist to local SQLite database
-            let db_path = dirs::data_dir()
-                .unwrap_or_else(|| PathBuf::from("."))
-                .join("agenticbox")
-                .join("agenticbox.db");
+            let db_path = db_path();
             if let Some(parent) = db_path.parent() {
                 fs::create_dir_all(parent).ok();
             }
@@ -4439,7 +4336,7 @@ fn cmd_identity(cmd: IdentityCommands) -> Result<()> {
             })?;
             println!(
                 "{} Identity '{}' created (id: {})",
-                console::style("✓").green().bold(),
+                ok().bold(),
                 console::style(&identity.name).cyan().bold(),
                 console::style(identity.id).dim()
             );
@@ -4473,10 +4370,7 @@ fn cmd_identity(cmd: IdentityCommands) -> Result<()> {
             Ok(())
         }
         IdentityCommands::List { json } => {
-            let db_path = dirs::data_dir()
-                .unwrap_or_else(|| PathBuf::from("."))
-                .join("agenticbox")
-                .join("agenticbox.db");
+            let db_path = db_path();
             let rt = tokio::runtime::Runtime::new()?;
             let identities = rt.block_on(async {
                 let pool = sqlx::sqlite::SqlitePoolOptions::new()
@@ -4552,10 +4446,7 @@ fn cmd_identity(cmd: IdentityCommands) -> Result<()> {
             Ok(())
         }
         IdentityCommands::Status { name } => {
-            let db_path = dirs::data_dir()
-                .unwrap_or_else(|| PathBuf::from("."))
-                .join("agenticbox")
-                .join("agenticbox.db");
+            let db_path = db_path();
             let rt = tokio::runtime::Runtime::new()?;
             let result = rt.block_on(async {
                 let pool = sqlx::sqlite::SqlitePoolOptions::new()
@@ -4618,7 +4509,7 @@ fn cmd_identity(cmd: IdentityCommands) -> Result<()> {
                 None => {
                     println!(
                         "{} Identity '{}' not found.",
-                        console::style("✗").red().bold(),
+                        err().bold(),
                         console::style(&name).red()
                     );
                     println!(
@@ -4630,10 +4521,7 @@ fn cmd_identity(cmd: IdentityCommands) -> Result<()> {
             Ok(())
         }
         IdentityCommands::Revoke { name } => {
-            let db_path = dirs::data_dir()
-                .unwrap_or_else(|| PathBuf::from("."))
-                .join("agenticbox")
-                .join("agenticbox.db");
+            let db_path = db_path();
             let rt = tokio::runtime::Runtime::new()?;
             let result = rt.block_on(async {
                 let pool = sqlx::sqlite::SqlitePoolOptions::new()
@@ -4659,7 +4547,7 @@ fn cmd_identity(cmd: IdentityCommands) -> Result<()> {
             } else {
                 println!(
                     "{} Identity '{}' not found.",
-                    console::style("✗").red().bold(),
+                    err().bold(),
                     console::style(&name).red()
                 );
             }
@@ -4696,10 +4584,7 @@ fn cmd_credentials(cmd: CredentialsCommands) -> Result<()> {
             if value.is_empty() {
                 anyhow::bail!("Credential value cannot be empty");
             }
-            let db_path = dirs::data_dir()
-                .unwrap_or_else(|| PathBuf::from("."))
-                .join("agenticbox")
-                .join("agenticbox.db");
+            let db_path = db_path();
             let rt = tokio::runtime::Runtime::new()?;
             rt.block_on(async {
                 let pool = sqlx::sqlite::SqlitePoolOptions::new()
@@ -4740,7 +4625,7 @@ fn cmd_credentials(cmd: CredentialsCommands) -> Result<()> {
             })?;
             println!(
                 "{} Credential '{}' set for identity '{}'.",
-                console::style("✓").green().bold(),
+                ok().bold(),
                 console::style(&credential_name).cyan(),
                 console::style(&identity).cyan()
             );
@@ -4755,10 +4640,7 @@ fn cmd_credentials(cmd: CredentialsCommands) -> Result<()> {
             Ok(())
         }
         CredentialsCommands::List { identity } => {
-            let db_path = dirs::data_dir()
-                .unwrap_or_else(|| PathBuf::from("."))
-                .join("agenticbox")
-                .join("agenticbox.db");
+            let db_path = db_path();
             let rt = tokio::runtime::Runtime::new()?;
             let bindings = rt.block_on(async {
                 let pool = sqlx::sqlite::SqlitePoolOptions::new()
@@ -4830,10 +4712,7 @@ fn cmd_credentials(cmd: CredentialsCommands) -> Result<()> {
             if value.is_empty() {
                 anyhow::bail!("Credential value cannot be empty");
             }
-            let db_path = dirs::data_dir()
-                .unwrap_or_else(|| PathBuf::from("."))
-                .join("agenticbox")
-                .join("agenticbox.db");
+            let db_path = db_path();
             let rt = tokio::runtime::Runtime::new()?;
             let result = rt.block_on(async {
                 let pool = sqlx::sqlite::SqlitePoolOptions::new()
@@ -4856,14 +4735,14 @@ fn cmd_credentials(cmd: CredentialsCommands) -> Result<()> {
             if result.rows_affected() > 0 {
                 println!(
                     "{} Credential '{}' rotated for identity '{}'.",
-                    console::style("✓").green().bold(),
+                    ok().bold(),
                     console::style(&credential_name).cyan(),
                     console::style(&identity).cyan()
                 );
             } else {
                 println!(
                     "{} Credential '{}' not found for identity '{}'.",
-                    console::style("✗").red().bold(),
+                    err().bold(),
                     console::style(&credential_name).red(),
                     console::style(&identity).red()
                 );
@@ -4874,10 +4753,7 @@ fn cmd_credentials(cmd: CredentialsCommands) -> Result<()> {
             identity,
             credential_name,
         } => {
-            let db_path = dirs::data_dir()
-                .unwrap_or_else(|| PathBuf::from("."))
-                .join("agenticbox")
-                .join("agenticbox.db");
+            let db_path = db_path();
             let rt = tokio::runtime::Runtime::new()?;
             let result = rt.block_on(async {
                 let pool = sqlx::sqlite::SqlitePoolOptions::new()
@@ -4911,11 +4787,7 @@ fn cmd_credentials(cmd: CredentialsCommands) -> Result<()> {
                     }
                     None => format!("All credentials revoked for identity '{}'.", identity),
                 };
-                println!(
-                    "{} {}",
-                    console::style("✓").green().bold(),
-                    console::style(msg).green()
-                );
+                println!("{} {}", ok().bold(), console::style(msg).green());
             } else {
                 println!(
                     "{} No matching credentials found.",
@@ -4995,7 +4867,7 @@ fn main() -> Result<()> {
         Commands::Rm { id: _ } => {
             println!(
                 "{} Not yet implemented (needs daemon DELETE endpoint)",
-                console::style("⚠").yellow()
+                warn()
             );
         }
         Commands::Health => {
