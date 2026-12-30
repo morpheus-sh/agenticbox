@@ -4018,7 +4018,7 @@ fn cmd_audit(
     let logger = audit_log::AuditLogger::open_with_rotation(&log_path, rotation_config)?;
 
     if verify {
-        match logger.verify_chain() {
+        match logger.verify_chain_with_rotations() {
             Ok(()) => {
                 if json {
                     let result = serde_json::json!({
