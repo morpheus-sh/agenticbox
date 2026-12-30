@@ -260,7 +260,7 @@ async fn stats_handler(
         s
     };
 
-    let chain_ok = logger.verify_chain().is_ok();
+    let chain_ok = logger.verify_chain_with_rotations().is_ok();
 
     Ok(axum::Json(DashboardStats {
         total: counts.total,
@@ -336,7 +336,7 @@ async fn verify_handler(
         .map_err(|e| (axum::http::StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
     let entries_count = all.len() as u64;
 
-    match logger.verify_chain() {
+    match logger.verify_chain_with_rotations() {
         Ok(()) => Ok(axum::Json(VerifyResponse {
             status: "ok".to_string(),
             entries: entries_count,
