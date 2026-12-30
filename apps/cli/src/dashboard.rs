@@ -1,8 +1,3 @@
-//! `agenticbox dashboard` — local HTTP server for the audit log web dashboard.
-//!
-//! Serves the static dashboard HTML and a REST API for querying the audit log
-//! (Phase 2 of the web dashboard), on `127.0.0.1:8081` by default.
-
 use anyhow::Result;
 use audit_log::{AuditEntry, AuditLogger};
 use axum::{
@@ -13,7 +8,6 @@ use axum::{
 use serde::Deserialize;
 use std::sync::Arc;
 
-/// Constant-time comparison for a shared bearer secret.
 fn secret_matches(presented: &str, expected: &str) -> bool {
     let a = presented.as_bytes();
     let b = expected.as_bytes();
@@ -23,7 +17,6 @@ fn secret_matches(presented: &str, expected: &str) -> bool {
     a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
 }
 
-/// Bearer token the dashboard requires. Generated once per process and printed on startup; never reused.
 fn dashboard_token() -> String {
     format!(
         "{}{}",
@@ -32,7 +25,6 @@ fn dashboard_token() -> String {
     )
 }
 
-/// Rejects any request that does not carry `Authorization: Bearer <token>`.
 async fn require_bearer(
     State(state): State<Arc<DashboardState>>,
     req: axum::extract::Request,
@@ -55,13 +47,11 @@ async fn require_bearer(
     }
 }
 
-/// Shared state for the dashboard server.
 struct DashboardState {
     audit_path: std::path::PathBuf,
     token: String,
 }
 
-/// Query parameters for the entries endpoint.
 #[derive(Deserialize)]
 struct EntriesQuery {
     agent: Option<String>,
@@ -72,7 +62,6 @@ struct EntriesQuery {
     offset: Option<usize>,
 }
 
-/// Summary statistics response.
 #[derive(serde::Serialize)]
 struct DashboardStats {
     total: u64,
@@ -83,7 +72,6 @@ struct DashboardStats {
     chain_integrity: bool,
 }
 
-/// Paginated entries response.
 #[derive(serde::Serialize)]
 struct EntriesResponse {
     entries: Vec<audit_log::AuditEntry>,
@@ -92,7 +80,6 @@ struct EntriesResponse {
     limit: usize,
 }
 
-/// Session summary.
 #[derive(serde::Serialize)]
 struct SessionSummary {
     session_id: String,
@@ -105,13 +92,11 @@ struct SessionSummary {
     end_time: Option<String>,
 }
 
-/// Sessions response.
 #[derive(serde::Serialize)]
 struct SessionsResponse {
     sessions: Vec<SessionSummary>,
 }
 
-/// Chain verification response.
 #[derive(serde::Serialize)]
 struct VerifyResponse {
     status: String,
@@ -121,8 +106,6 @@ struct VerifyResponse {
     error: Option<String>,
 }
 
-/// Start the dashboard HTTP server, serving the static dashboard HTML and a REST API
-/// for querying the audit log. Runs on `127.0.0.1:8081` by default.
 pub async fn serve_dashboard(_port: u16) -> anyhow::Result<()> {
     let audit_path = audit_log::default_audit_log_path();
     let token = match std::env::var("AGENTICBOX_DASHBOARD_TOKEN") {
@@ -134,7 +117,6 @@ pub async fn serve_dashboard(_port: u16) -> anyhow::Result<()> {
         token: token.clone(),
     });
 
-    // No permissive CORS: same-origin only, and every /api route requires the bearer token.
     let app = axum::Router::new()
         .route("/", get(index_handler))
         .route("/api/entries", get(entries_handler))
@@ -158,12 +140,10 @@ pub async fn serve_dashboard(_port: u16) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Serve the dashboard HTML.
 async fn index_handler() -> Html<String> {
     Html(DASHBOARD_HTML.to_string())
 }
 
-/// GET /api/entries — paginated audit entries with filters.
 async fn entries_handler(
     State(state): State<Arc<DashboardState>>,
     Query(query): Query<EntriesQuery>,
@@ -219,7 +199,6 @@ async fn entries_handler(
     }))
 }
 
-/// GET /api/stats — summary statistics.
 async fn stats_handler(
     State(state): State<Arc<DashboardState>>,
 ) -> Result<axum::Json<DashboardStats>, (axum::http::StatusCode, String)> {
@@ -257,7 +236,6 @@ async fn stats_handler(
     }))
 }
 
-/// GET /api/sessions — session summaries with entry counts.
 async fn sessions_handler(
     State(state): State<Arc<DashboardState>>,
 ) -> Result<axum::Json<SessionsResponse>, (axum::http::StatusCode, String)> {
@@ -309,7 +287,6 @@ async fn sessions_handler(
     Ok(axum::Json(SessionsResponse { sessions }))
 }
 
-/// GET /api/verify — chain integrity verification.
 async fn verify_handler(
     State(state): State<Arc<DashboardState>>,
 ) -> Result<axum::Json<VerifyResponse>, (axum::http::StatusCode, String)> {
@@ -336,7 +313,6 @@ async fn verify_handler(
     }
 }
 
-/// The embedded dashboard HTML — same as `public/dashboard/index.html` plus a "Connect to API" mode.
 const DASHBOARD_HTML: &str = include_str!("../../../public/dashboard/index.html");
 
 #[cfg(test)]

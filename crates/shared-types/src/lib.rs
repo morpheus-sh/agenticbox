@@ -4,8 +4,6 @@ use uuid::Uuid;
 
 pub type SessionId = Uuid;
 
-/// Persistent identity for an agent — survives across sessions: unique UUID, name,
-/// optional template reference, and a status governing whether new sessions can start.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AgentIdentity {
     pub id: Uuid,
@@ -16,8 +14,6 @@ pub struct AgentIdentity {
     pub status: IdentityStatus,
 }
 
-/// Lifecycle status of an agent identity: Active runs normally, Monitored needs human approval
-/// to start sessions, Suspended cannot start sessions, Revoked gets credentials rotated + sessions killed.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
 pub enum IdentityStatus {
     #[default]
@@ -27,8 +23,6 @@ pub enum IdentityStatus {
     Revoked,
 }
 
-/// A credential bound to an agent identity. The value is encrypted in the daemon's database;
-/// the agent receives it as an env var or file at container start, never seeing the credential store.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CredentialBinding {
     pub id: Uuid,
@@ -39,15 +33,13 @@ pub struct CredentialBinding {
     pub rotated_at: Option<DateTime<Utc>>,
 }
 
-/// How a credential is injected into the agent container.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
 pub enum CredentialType {
-    /// Injected as an environment variable (e.g. `OPENAI_API_KEY=sk-...`)
     #[default]
     Env,
-    /// Written to a protected file path inside the container
+
     File,
-    /// Reference to an external vault (Phase 3: Vault/AWS Secrets Manager)
+
     VaultRef,
 }
 
@@ -60,7 +52,7 @@ pub struct Session {
     pub model_config: ModelConfig,
     pub permissions: PermissionSet,
     pub status: SessionStatus,
-    /// Optional persistent agent identity; when set, the session is attributed to it in the audit log.
+
     #[serde(default)]
     pub identity_id: Option<Uuid>,
 }
@@ -70,7 +62,7 @@ pub struct CreateSessionRequest {
     pub name: String,
     pub model_config: ModelConfig,
     pub permissions: PermissionSet,
-    /// Optional agent identity to associate this session with.
+
     #[serde(default)]
     pub identity_id: Option<Uuid>,
 }

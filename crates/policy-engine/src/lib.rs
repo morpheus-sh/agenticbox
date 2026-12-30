@@ -32,14 +32,11 @@ impl PolicyEngine {
         Self
     }
 
-    /// Thin adapter over [`policy_kernel::decide`]: decodes [`PolicyRequest`] into kernel types
-    /// and renders [`Reason`] as a message. Verdict logic here would escape the verified core.
     pub fn evaluate(&self, req: PolicyRequest) -> PolicyDecision {
         info!("Evaluating policy: {} on {}", req.action, req.resource);
         to_decision(&self.verdict(&req), &req)
     }
 
-    /// The verdict without message rendering, so callers (and tests) can branch on structured reasons.
     pub fn verdict(&self, req: &PolicyRequest) -> Verdict {
         let allowlist: Vec<&str> = match &req.permissions.network {
             NetworkPolicy::Allowlist(domains) => domains.iter().map(|d| d.as_str()).collect(),
@@ -79,12 +76,11 @@ fn to_decision(verdict: &Verdict, req: &PolicyRequest) -> PolicyDecision {
     match verdict.reason {
         None if verdict.allow => PolicyDecision::Allow,
         Some(reason) => PolicyDecision::Deny(render_reason(reason, req)),
-        // Unreachable by the kernel's verdict-discipline invariant; deny is the safe fallback.
+
         None => PolicyDecision::Deny(Reason::UnknownAction.message().to_string()),
     }
 }
 
-/// Static reasons keep the kernel's wording; host/action denials are rendered here from the request.
 fn render_reason(reason: Reason, req: &PolicyRequest) -> String {
     match reason {
         Reason::DomainNotAllowlisted => {
@@ -328,7 +324,7 @@ mod tests {
             resource: "/root/.ssh/id_rsa".into(),
             permissions: p,
         };
-        // Policy allows (ReadOnly covers fs:read) but FsGuard blocks the path — two layers of defense.
+
         assert!(matches!(engine().evaluate(req), PolicyDecision::Allow));
     }
 

@@ -1,11 +1,6 @@
-//! Integration tests for the `agenticbox` CLI binary: demo output, agent listing,
-//! init, and --help/--version — all spawning the actual compiled binary.
-
 use std::path::PathBuf;
 use std::process::Command;
 
-/// Path to the compiled binary via `CARGO_BIN_EXE_agenticbox` (set by Cargo; respects
-/// CARGO_TARGET_DIR and cross targets — hand-reconstructing target/debug breaks).
 fn binary() -> PathBuf {
     PathBuf::from(env!("CARGO_BIN_EXE_agenticbox"))
 }
@@ -140,8 +135,6 @@ fn test_init_creates_manifest() {
         std::env::temp_dir().join(format!("agenticbox-test-init-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&temp_dir).expect("failed to create temp dir");
 
-    // Smoke test via HOME override: init writes to ~/.agenticbox/agents/<name>/agent.toml
-    // (a real HOME), so we only verify the binary accepts the args without crashing.
     let agent_name = format!(
         "test-agent-{}",
         uuid::Uuid::new_v4().to_string().split('-').next().unwrap()
@@ -152,20 +145,18 @@ fn test_init_creates_manifest() {
         .env("HOME", &temp_dir)
         .output();
 
-    // Clean up temp dir regardless of test outcome
     let _ = std::fs::remove_dir_all(&temp_dir);
 
     match output {
         Ok(o) => {
             let stdout = String::from_utf8_lossy(&o.stdout);
             let _stderr = String::from_utf8_lossy(&o.stderr);
-            // Either it succeeded and created the manifest, or it failed gracefully.
+
             if o.status.success() {
                 assert!(stdout.contains("Created agent manifest") || stdout.contains("✓"));
             }
         }
         Err(e) => {
-            // Binary might not be built yet — skip rather than fail
             eprintln!("Skipping init test: binary not available: {}", e);
         }
     }

@@ -42,7 +42,6 @@ impl NetworkGuard {
     }
 }
 
-/// Extract the lowercased hostname from a URL-like string, stripping scheme, path, query, fragment, userinfo and port.
 fn host_of(destination: &str) -> String {
     let after_scheme = destination
         .split_once("://")
@@ -56,7 +55,7 @@ fn host_of(destination: &str) -> String {
         .rsplit_once('@')
         .map(|(_, rest)| rest)
         .unwrap_or(authority);
-    // Bracketed IPv6: the port separator after ']' must not be confused with colons inside the literal.
+
     if host.starts_with('[') {
         if let Some(end) = host.find(']') {
             return host[..=end].to_lowercase();
@@ -67,7 +66,6 @@ fn host_of(destination: &str) -> String {
     host.to_lowercase()
 }
 
-/// True for any loopback host: `localhost`, 127.0.0.0/8, or ::1 (possibly still bracketed).
 fn is_loopback(host: &str) -> bool {
     let host = host.trim_start_matches('[').trim_end_matches(']');
     if host == "localhost" || host == "::1" {
@@ -82,13 +80,12 @@ fn is_loopback(host: &str) -> bool {
     false
 }
 
-/// `host` equals `allowed`, or is a subdomain of it (`host` ends with `.allowed`).
 fn host_matches(host: &str, allowed: &str) -> bool {
     let allowed = allowed.trim().to_lowercase();
     if allowed.is_empty() {
         return false;
     }
-    // Exact match only for bracketed IPv6 literals — no subdomain logic.
+
     if host.starts_with('[') {
         return host == allowed;
     }

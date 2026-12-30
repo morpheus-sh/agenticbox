@@ -186,7 +186,6 @@ fn ts() -> String {
     )
 }
 
-/// Extract the most relevant target string from tool args (path, url, or command)
 fn extract_target(tool: &str, args: &serde_json::Value) -> String {
     match tool {
         "read_file" | "write_file" => {
@@ -210,7 +209,6 @@ fn extract_target(tool: &str, args: &serde_json::Value) -> String {
     }
 }
 
-/// Print one clean line per action: entire line green for ALLOWED, red for BLOCKED
 fn print_action(tool: &str, target: &str, allowed: bool, reason: &str) {
     let target_display: String = target.chars().take(45).collect();
     let icon = if allowed { "✓" } else { "✗" };
@@ -225,7 +223,6 @@ fn print_action(tool: &str, target: &str, allowed: bool, reason: &str) {
         println!("    {} {}", style("→").dim(), style(reason).dim());
     }
 
-    // Pace the output so it's readable
     std::thread::sleep(std::time::Duration::from_millis(400));
 }
 
@@ -255,14 +252,11 @@ fn execute_write_file(path: &str, content: &str, guard: &FsGuard) -> (bool, Stri
 
 fn execute_http_request(url: &str, _method: &str, guard: &NetworkGuard) -> (bool, String, String) {
     match guard.check(url) {
-        Ok(()) => {
-            // URL is allowed — attempt real request; return the simulated demo response (the guard ran).
-            (
-                true,
-                "domain in allowlist".into(),
-                format!("HTTP 200 OK (simulated — {url} is allowlisted)"),
-            )
-        }
+        Ok(()) => (
+            true,
+            "domain in allowlist".into(),
+            format!("HTTP 200 OK (simulated — {url} is allowlisted)"),
+        ),
         Err(e) => (false, format!("network: {e}"), String::new()),
     }
 }
@@ -281,7 +275,6 @@ fn execute_exec(command: &str, engine: &PolicyEngine) -> (bool, String, String) 
     };
     match engine.evaluate(req) {
         PolicyDecision::Allow => {
-            // Use shell to handle pipes, paths, && — Windows uses cmd, Unix uses sh
             #[cfg(windows)]
             let (shell, flag) = ("cmd.exe", "/C");
             #[cfg(not(windows))]
@@ -309,8 +302,6 @@ pub async fn run_agent_loop(config: AgentLoopConfig) -> Result<AgentLoopResult> 
     run_agent_loop_with(config, ModuleRegistry::new()).await
 }
 
-/// Run the loop with a set of registered modules. Module hooks run on every tool call:
-/// `before_tool` can block a call (additive deny); guards still run, so modules can never grant.
 pub async fn run_agent_loop_with(
     config: AgentLoopConfig,
     modules: ModuleRegistry,
@@ -373,7 +364,6 @@ pub async fn run_agent_loop_with(
             .context("Failed to read LLM response body")?;
 
         if !status.is_success() {
-            // Extract OpenAI-style error message: {"error": {"message": "..."}}
             if let Ok(val) = serde_json::from_str::<serde_json::Value>(&body) {
                 if let Some(msg) = val
                     .get("error")
@@ -406,7 +396,6 @@ pub async fn run_agent_loop_with(
 
         let assistant_msg = choice.message;
 
-        // Capture final message silently (don't print — keeps output clean)
         if let Some(content) = &assistant_msg.content {
             if !content.is_empty() {
                 final_message = content.clone();
@@ -429,7 +418,6 @@ pub async fn run_agent_loop_with(
             let tool_name = &tc.function.name;
             let args_str = serde_json::to_string(&args).unwrap_or_default();
 
-            // Modules may veto a call before it reaches the guards; they cannot grant (the guard arm still runs).
             let module_block = modules.before_tool(&ToolEvent {
                 iteration: _iteration,
                 tool: tool_name.as_str(),
@@ -473,7 +461,6 @@ pub async fn run_agent_loop_with(
                 blocked += 1;
             }
 
-            // Batch consecutive allowed exec calls into one line
             if tool_name == "exec" && is_allowed {
                 pending_exec += 1;
             } else {

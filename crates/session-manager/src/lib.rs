@@ -128,7 +128,6 @@ impl SessionManager {
         Ok(())
     }
 
-    /// Get an agent identity by name.
     pub async fn get_identity_by_name(
         &self,
         name: &str,

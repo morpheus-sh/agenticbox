@@ -1,9 +1,3 @@
-//! Persistent, tamper-evident audit logging for AgenticBox.
-//!
-//! Every policy decision is recorded as an `AuditEntry` in an append-only JSONL
-//! file: sequential, chain-hashed (SHA-256), timestamped — the "Accountability"
-//! pillar a CISO can trust.
-
 use chrono::{DateTime, Utc};
 use fs2::FileExt;
 use serde::{Deserialize, Serialize};
@@ -13,11 +7,10 @@ use std::path::{Path, PathBuf};
 use thiserror::Error;
 use uuid::Uuid;
 
-/// Default maximum size for a single audit log file before rotation (10 MB).
 pub const DEFAULT_MAX_LOG_SIZE: u64 = 10 * 1024 * 1024;
-/// Default maximum age of an audit log file before rotation (30 days).
+
 pub const DEFAULT_MAX_LOG_AGE_DAYS: u64 = 30;
-/// Default number of rotated log files to keep.
+
 pub const DEFAULT_MAX_LOG_FILES: usize = 5;
 
 #[derive(Debug, Error)]
@@ -35,16 +28,12 @@ pub enum AuditError {
     #[error(
         "audit log tail is corrupt (unparseable last line, likely a partial write from a crash): {line}"
     )]
-    CorruptTail {
-        /// Prefix of the corrupt line (for diagnostics; may be truncated)
-        line: String,
-    },
-    /// A malformed line mid-file (not a trailing partial): real corruption.
+    CorruptTail { line: String },
+
     #[error("audit log corrupt at line {line_no}: {detail}")]
     CorruptLine { line_no: usize, detail: String },
 }
 
-/// Policy-decision outcome — self-contained (no policy-engine dependency).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub enum Decision {
@@ -69,41 +58,34 @@ impl Decision {
     }
 }
 
-/// A single audit entry — one policy decision for one agent action.
-///
-/// Append-only + chain-hashed (`prev_hash` = previous `self_hash`, first `"genesis"`);
-/// tampering breaks the chain for all subsequent entries.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AuditEntry {
-    /// Sequential entry number (1-based, monotonically increasing)
     pub seq: u64,
-    /// ISO 8601 timestamp
+
     pub timestamp: DateTime<Utc>,
-    /// Session ID (links to the agent session that triggered this decision)
+
     pub session_id: Uuid,
-    /// Agent name (human-readable, from the manifest)
+
     pub agent_name: String,
-    /// Optional persistent agent identity UUID; survives across sessions.
+
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub identity_id: Option<Uuid>,
-    /// Action type (e.g. "fs:read", "network:outbound", "terminal:exec")
+
     pub action: String,
-    /// Resource being accessed (e.g. file path, URL, command string)
+
     pub resource: String,
-    /// The policy decision
+
     pub decision: Decision,
-    /// SHA-256 of the previous entry's `self_hash`; `"genesis"` for the first entry.
-    /// First entry of a *rotated* file: `CHAIN:<hash>` = the rotated file's last `self_hash`.
+
     pub prev_hash: String,
-    /// SHA-256 hash of this entry's canonical JSON (computed after all other fields)
+
     pub self_hash: String,
 }
 
 impl AuditEntry {
-    /// SHA-256 of this entry's canonical JSON (excluding `self_hash`).
     fn compute_hash(&self) -> String {
         use std::collections::BTreeMap;
-        // Use a BTreeMap for canonical key ordering
+
         let mut map = BTreeMap::new();
         map.insert("seq", serde_json::Value::from(self.seq));
         map.insert(
@@ -133,7 +115,6 @@ impl AuditEntry {
     }
 }
 
-/// SHA-256 hex digest of `input` (lowercase, 64 chars).
 fn sha256_hex(input: &str) -> String {
     use sha2::{Digest, Sha256};
     Sha256::digest(input.as_bytes())
@@ -142,27 +123,18 @@ fn sha256_hex(input: &str) -> String {
         .collect()
 }
 
-/// The persistent audit logger: appends entries to a JSONL file, one complete JSON
-/// object per line, append-only; the chain hash makes tampering detectable.
-///
-/// Rotation is automatic: past the configured size/age the file becomes
-/// `<path>.rotated.<N>`, a fresh file starts, old rotations are pruned.
 pub struct AuditLogger {
-    /// Path to the JSONL audit log file
     path: PathBuf,
-    /// The hash of the most recently written entry (for chaining)
+
     last_hash: String,
-    /// The sequence number for the next entry
+
     next_seq: u64,
-    /// Rotation configuration (defaults: 10 MB, 30 days, 5 files)
+
     rotation: RotationConfig,
-    /// Chain tip of the rotated file: set by `rotate_locked`, consumed by the first
-    /// `log()` on the fresh file (`CHAIN:<hash>` prev_hash) so the boundary is tamper-evident.
+
     pending_chain_link: Option<String>,
 }
 
-/// Default audit log location: `~/.local/share/agenticbox/audit.log` or
-/// `~/.agenticbox/audit.log` (Linux/macOS), `%LOCALAPPDATA%\agenticbox\audit.log` (Windows).
 pub fn default_audit_log_path() -> PathBuf {
     if let Some(data_dir) = dirs::data_local_dir() {
         data_dir.join("agenticbox").join("audit.log")
@@ -174,13 +146,10 @@ pub fn default_audit_log_path() -> PathBuf {
 }
 
 impl AuditLogger {
-    /// Open or create an audit log; continues the chain from the last entry.
-    /// Default rotation: 10 MB, 30 days, 5 files.
     pub fn open(path: impl AsRef<Path>) -> Result<Self, AuditError> {
         Self::open_with_rotation(path, RotationConfig::default())
     }
 
-    /// Open or create an audit log with custom rotation configuration.
     pub fn open_with_rotation(
         path: impl AsRef<Path>,
         rotation: RotationConfig,
@@ -205,16 +174,10 @@ impl AuditLogger {
         })
     }
 
-    /// Open the audit log at the default location.
     pub fn default_log() -> Result<Self, AuditError> {
         Self::open(default_audit_log_path())
     }
 
-    /// Create an audit entry and append it to the log file.
-    ///
-    /// Concurrency-safe: exclusive lock, re-read the chain tail from disk, compute the
-    /// link, append, release — concurrent `agenticbox run` processes can't corrupt it.
-    /// Rotates first if the file exceeds the configured limits.
     pub fn log(
         &mut self,
         session_id: Uuid,
@@ -226,8 +189,6 @@ impl AuditLogger {
     ) -> Result<AuditEntry, AuditError> {
         use std::io::{Read, Seek, SeekFrom};
 
-        // Rotation happens AFTER the lock — before it would race a concurrent writer into
-        // the renamed file. If rotation is needed, unlock, rotate, reopen.
         let mut content = String::new();
         let mut file = OpenOptions::new()
             .create(true)
@@ -238,9 +199,6 @@ impl AuditLogger {
         file.lock_exclusive()?;
 
         if self.should_rotate() {
-            // Renaming requires releasing the lock (Windows can't rename an open, locked file):
-            // unlock → rename → read the chain tip from the RENAMED file → prune → reopen the
-            // fresh path. An overlapping second writer rotates its own copy.
             let _ = file.unlock();
             drop(file);
             self.rotate_locked()?;
@@ -251,9 +209,7 @@ impl AuditLogger {
                 .write(true)
                 .open(&self.path)?;
             file.lock_exclusive()?;
-            // Fresh file: `last_entry` is None; link comes from `pending_chain_link`; no second rotation possible.
         } else {
-            // Re-read the chain tail from the same locked handle (a second handle is blocked on Windows).
             file.seek(SeekFrom::Start(0))?;
             file.read_to_string(&mut content)?;
         }
@@ -264,8 +220,7 @@ impl AuditLogger {
         let last_entry = match &last_line {
             Some(line) => match serde_json::from_str::<AuditEntry>(line) {
                 Ok(entry) => Some(entry),
-                // A trailing partial line is a crash artifact: continue the chain from the last VALID
-                // entry (genesis if none) — refusing to append would wedge the logger.
+
                 Err(_) => {
                     let valid: Vec<&str> = content
                         .lines()
@@ -284,7 +239,6 @@ impl AuditLogger {
         let (prev_hash, seq) = match last_entry {
             Some(ref entry) => (entry.self_hash.clone(), entry.seq + 1),
             None => match self.pending_chain_link.take() {
-                // First entry after rotation: link to the rotated file's chain tip (tamper-evident boundary).
                 Some(link) => (format!("CHAIN:{}", link), 1u64),
                 None => ("genesis".to_string(), 1u64),
             },
@@ -306,9 +260,8 @@ impl AuditLogger {
         let self_hash = entry.compute_hash();
         let entry = AuditEntry { self_hash, ..entry };
 
-        // Seek to end before writing: read-write mode, not append mode.
         file.seek(SeekFrom::End(0))?;
-        // Truncate a crash-left partial line so the new entry isn't glued onto it.
+
         if !content.is_empty() && !content.ends_with('\n') {
             let truncate_to = content.rfind('\n').map_or(0, |pos| pos + 1);
             file.set_len(truncate_to as u64)?;
@@ -317,7 +270,7 @@ impl AuditLogger {
         let line = serde_json::to_string(&entry)?;
         writeln!(&file, "{}", line)?;
         file.flush()?;
-        // fsync BEFORE releasing the lock: flush() on a raw File is a no-op; a crash can leave a partial line.
+
         file.sync_data()?;
 
         let _ = file.unlock();
@@ -336,7 +289,6 @@ impl AuditLogger {
         Ok(entry)
     }
 
-    /// Convenience: log an Allow decision.
     pub fn log_allow(
         &mut self,
         session_id: Uuid,
@@ -354,7 +306,6 @@ impl AuditLogger {
         )
     }
 
-    /// Convenience: log an Allow decision with identity attribution.
     pub fn log_allow_with_identity(
         &mut self,
         session_id: Uuid,
@@ -373,7 +324,6 @@ impl AuditLogger {
         )
     }
 
-    /// Convenience: log a Deny decision with a reason.
     pub fn log_deny(
         &mut self,
         session_id: Uuid,
@@ -392,7 +342,6 @@ impl AuditLogger {
         )
     }
 
-    /// Convenience: log a Deny decision with identity attribution.
     pub fn log_deny_with_identity(
         &mut self,
         session_id: Uuid,
@@ -412,38 +361,29 @@ impl AuditLogger {
         )
     }
 
-    /// Read all entries from the log file.
     pub fn read_all(&self) -> Result<Vec<AuditEntry>, AuditError> {
         read_all_entries(&self.path)
     }
 
-    /// Read the last N entries from the log file.
     pub fn read_recent(&self, n: usize) -> Result<Vec<AuditEntry>, AuditError> {
         let all = self.read_all()?;
         let start = all.len().saturating_sub(n);
         Ok(all[start..].to_vec())
     }
 
-    /// Verify the entire audit chain; error describes where it broke.
     pub fn verify_chain(&self) -> Result<(), AuditError> {
         self.verify_chain_ext(None)
     }
 
-    /// Like `verify_chain`, plus the cross-rotation link: the current file's first entry must
-    /// be `CHAIN:<tip>` of the newest rotated file. `rotated_dir` = None checks only the
-    /// current file (the link is validated against rotated files on disk).
     pub fn verify_chain_with_rotations(&self) -> Result<(), AuditError> {
         self.verify_chain_ext(Some(self.path.as_path()))
     }
 
-    /// Verify the current log and, when `rotated_context` is `Some`, every rotated file.
     fn verify_chain_ext(&self, rotated_context: Option<&Path>) -> Result<(), AuditError> {
         let Some(ctx) = rotated_context else {
             return verify_current(&self.read_all()?, None);
         };
-        // Verify each rotated file's chain in order. The OLDEST KEPT file is the trust root:
-        // its first entry may be plain `"genesis"` or `CHAIN:<hash>` to a pruned predecessor.
-        // Every LATER file must link to the previous file's tip.
+
         let rotated_paths = list_rotated_files_oldest_first(ctx);
         let mut prev_tip: Option<String> = None;
         for (idx, rp) in rotated_paths.iter().enumerate() {
@@ -456,7 +396,7 @@ impl AuditLogger {
             verify_entries(&entries, anchor)?;
             prev_tip = entries_tip(&entries);
         }
-        // The current file: genesis when it is the only file, else the newest rotated tip.
+
         let tip = if rotated_paths.is_empty() {
             None
         } else {
@@ -468,7 +408,6 @@ impl AuditLogger {
         verify_current(&self.read_all()?, tip.as_deref())
     }
 
-    /// Count entries by decision type (allow/deny).
     pub fn count_by_decision(&self) -> Result<DecisionCounts, AuditError> {
         let entries = self.read_all()?;
         let mut counts = DecisionCounts::default();
@@ -483,7 +422,6 @@ impl AuditLogger {
         Ok(counts)
     }
 
-    /// Filter entries by agent name.
     pub fn filter_by_agent(&self, agent_name: &str) -> Result<Vec<AuditEntry>, AuditError> {
         let entries = self.read_all()?;
         Ok(entries
@@ -492,32 +430,24 @@ impl AuditLogger {
             .collect())
     }
 
-    /// The path to the audit log file.
     pub fn path(&self) -> &Path {
         &self.path
     }
 
-    /// Whether the current log file should be rotated (size/age limits).
     fn should_rotate(&self) -> bool {
         should_rotate_at(&self.path, &self.rotation)
     }
 
-    /// Rotate the log: rename to `<path>.rotated.<N>`, start fresh, prune beyond `max_files`
-    /// (oldest first). Call only while holding the exclusive lock — renaming outside it
-    /// races concurrent writers.
     fn rotate(&mut self) -> Result<(), AuditError> {
         self.rotate_locked()
     }
 
-    /// Lock-held rotation (see `rotate`). Records the rotated file's chain tip as
-    /// `CHAIN:<hash>` on the new file's first entry, so deleting/reordering/swapping
-    /// rotated files is detectable.
     fn rotate_locked(&mut self) -> Result<(), AuditError> {
         if !self.path.exists() {
             return Ok(());
         }
         let (dir, stem, ext) = rotated_parts(&self.path);
-        // Capture the chain tip of the file being rotated, BEFORE the rename.
+
         let chain_tip = read_chain_tail(&self.path)?.0;
 
         let mut n = 1;
@@ -537,8 +467,7 @@ impl AuditLogger {
 
         self.last_hash = "genesis".to_string();
         self.next_seq = 1;
-        // Remember the rotated file's chain tip for the new file's CHAIN: link. Pruning can
-        // drop that generation: fall back to the newest surviving rotated file's tip.
+
         self.pending_chain_link = match chain_tip.as_str() {
             "genesis" | "" => None,
             pre => match newest_rotated_tip_from(dir, &stem, &ext) {
@@ -550,9 +479,7 @@ impl AuditLogger {
         Ok(())
     }
 
-    /// Remove rotated files beyond `max_files`, keeping the most recent.
     fn prune_rotated_files(&self, dir: &Path, stem: &str, ext: &str) -> Result<(), AuditError> {
-        // Prune by rotation NUMBER in the filename, not mtime: a restored copy bumps mtime.
         let mut rotated = list_rotations_oldest_first(dir, stem, ext)?;
         while rotated.len() > self.rotation.max_files {
             let path = rotated.remove(0);
@@ -562,26 +489,21 @@ impl AuditLogger {
         Ok(())
     }
 
-    /// Manually trigger a rotation (e.g. `agenticbox audit --rotate`).
-    /// Returns the number of entries in the rotated file.
     pub fn rotate_now(&mut self) -> Result<u64, AuditError> {
         let count = self.read_all()?.len() as u64;
         self.rotate()?;
         Ok(count)
     }
 
-    /// Get the current rotation configuration.
     pub fn rotation_config(&self) -> &RotationConfig {
         &self.rotation
     }
 
-    /// Set a new rotation configuration.
     pub fn set_rotation_config(&mut self, config: RotationConfig) {
         self.rotation = config;
     }
 }
 
-/// Summary counts of allow/deny decisions.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct DecisionCounts {
     pub total: u64,
@@ -589,15 +511,12 @@ pub struct DecisionCounts {
     pub denied: u64,
 }
 
-/// Audit log rotation configuration: when to rotate (size/age), how many to keep.
-/// Transparent to callers — `AuditLogger` handles it in `log()`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RotationConfig {
-    /// Maximum size in bytes before rotation triggers (default: 10 MB).
     pub max_size_bytes: u64,
-    /// Maximum age in days before rotation triggers (default: 30).
+
     pub max_age_days: u64,
-    /// Maximum number of rotated files to keep (oldest are pruned).
+
     pub max_files: usize,
 }
 
@@ -611,7 +530,6 @@ impl Default for RotationConfig {
     }
 }
 
-/// Check one entry: chain link matches `expected_prev`; `self_hash` equals the recomputed hash.
 fn verify_entry(entry: &AuditEntry, expected_prev: Option<&str>) -> Result<(), AuditError> {
     if let Some(exp) = expected_prev {
         if entry.prev_hash != exp {
@@ -633,8 +551,6 @@ fn verify_entry(entry: &AuditEntry, expected_prev: Option<&str>) -> Result<(), A
     Ok(())
 }
 
-/// Verify a contiguous run. `anchor` constrains the FIRST entry's `prev_hash` (`None` = no
-/// requirement, e.g. a pruned trust root); later entries must chain to the previous `self_hash`.
 fn verify_entries(entries: &[AuditEntry], anchor: Option<String>) -> Result<(), AuditError> {
     let mut expected = anchor;
     for entry in entries {
@@ -644,14 +560,10 @@ fn verify_entries(entries: &[AuditEntry], anchor: Option<String>) -> Result<(), 
     Ok(())
 }
 
-/// The chain tip of a run of entries (last `self_hash`), if any.
 fn entries_tip(entries: &[AuditEntry]) -> Option<String> {
     entries.last().map(|e| e.self_hash.clone())
 }
 
-/// Verify the CURRENT log against the rotated history. `rotated_tip` = None: plain
-/// `verify_chain` (first entry `genesis`). Some(tip): first entry must be `CHAIN:<tip>`,
-/// except a tip of `"genesis"` (empty rotated file) also accepts a plain `genesis` head.
 fn verify_current(entries: &[AuditEntry], rotated_tip: Option<&str>) -> Result<(), AuditError> {
     match rotated_tip {
         None => verify_entries(entries, Some("genesis".to_string())),
@@ -669,15 +581,12 @@ fn verify_current(entries: &[AuditEntry], rotated_tip: Option<&str>) -> Result<(
                     });
                 }
             }
-            // Head already validated; the rest must chain to it.
+
             verify_entries(entries, None)
         }
     }
 }
 
-/// Read all entries from a JSONL file (empty vec if missing). Crash tolerance: a trailing
-/// unparseable line is a partial write and is skipped; a malformed line before the end
-/// is real corruption (`CorruptLine`).
 fn read_all_entries(path: &Path) -> Result<Vec<AuditEntry>, AuditError> {
     if !path.exists() {
         return Ok(Vec::new());
@@ -694,7 +603,6 @@ fn read_all_entries(path: &Path) -> Result<Vec<AuditEntry>, AuditError> {
         lines.push(line);
     }
 
-    // Only the LAST line may be a crash partial; anything earlier is corruption.
     if let Some(last) = lines.last() {
         if serde_json::from_str::<AuditEntry>(last).is_err() {
             lines.pop();
@@ -717,7 +625,6 @@ fn read_all_entries(path: &Path) -> Result<Vec<AuditEntry>, AuditError> {
     Ok(entries)
 }
 
-/// Read the last entry's hash and the next sequence number from an existing log.
 fn read_chain_tail(path: &Path) -> Result<(String, u64), AuditError> {
     let entries = read_all_entries(path)?;
     Ok(match entries.last() {
@@ -726,7 +633,6 @@ fn read_chain_tail(path: &Path) -> Result<(String, u64), AuditError> {
     })
 }
 
-/// Split a log path into `(dir, stem, ext)` for the `<dir>/<stem>.rotated.<N><ext>` scheme.
 fn rotated_parts(path: &Path) -> (&Path, String, String) {
     let dir = path.parent().unwrap_or_else(|| Path::new("."));
     let stem = path
@@ -741,12 +647,10 @@ fn rotated_parts(path: &Path) -> (&Path, String, String) {
     (dir, stem, ext)
 }
 
-/// The canonical filename for rotation number `n` of a log stem/extension.
 fn rotated_name(dir: &Path, stem: &str, ext: &str, n: u64) -> PathBuf {
     dir.join(format!("{}.rotated.{}{}", stem, n, ext))
 }
 
-/// Read the rotation number from a `<stem>.rotated.<N><ext>` filename, if any.
 fn rotated_number(name: &str, pattern: &str, ext: &str) -> Option<u64> {
     if !name.starts_with(pattern) || !name.ends_with(ext) {
         return None;
@@ -754,8 +658,6 @@ fn rotated_number(name: &str, pattern: &str, ext: &str) -> Option<u64> {
     name[pattern.len()..name.len() - ext.len()].parse().ok()
 }
 
-/// All rotated files for `(stem, ext)` in `dir`, oldest rotation first — ordered by the
-/// rotation NUMBER in the filename, never mtime (rewriting a file bumps mtime).
 fn list_rotations_oldest_first(
     dir: &Path,
     stem: &str,
@@ -774,13 +676,11 @@ fn list_rotations_oldest_first(
     Ok(rotated.into_iter().map(|(_, p)| p).collect())
 }
 
-/// Newest `*.rotated.*` sibling of `current`: its chain tip (last `self_hash`), or None.
 fn newest_rotated_tip(current: &Path) -> Option<String> {
     let (dir, stem, ext) = rotated_parts(current);
     newest_rotated_tip_from(dir, &stem, &ext)
 }
 
-/// Directory-scoped variant used by `rotate_locked` and `verify_*`.
 fn newest_rotated_tip_from(dir: &Path, stem: &str, ext: &str) -> Option<String> {
     list_rotations_oldest_first(dir, stem, ext)
         .ok()?
@@ -789,13 +689,11 @@ fn newest_rotated_tip_from(dir: &Path, stem: &str, ext: &str) -> Option<String> 
         .map(|(hash, _)| hash)
 }
 
-/// All `*.rotated.*` siblings of `current`, oldest (by rotation number) first.
 fn list_rotated_files_oldest_first(current: &Path) -> Vec<PathBuf> {
     let (dir, stem, ext) = rotated_parts(current);
     list_rotations_oldest_first(dir, &stem, &ext).unwrap_or_default()
 }
 
-/// Whether the log at `path` has reached the configured size or age limit.
 fn should_rotate_at(path: &Path, rotation: &RotationConfig) -> bool {
     let Ok(metadata) = std::fs::metadata(path) else {
         return false;
@@ -947,7 +845,6 @@ mod tests {
         logger.log_allow(sid, "agent", "fs:read", "/a").unwrap();
         logger.log_allow(sid, "agent", "fs:read", "/b").unwrap();
 
-        // Simulate a crash mid-writeln: append a truncated JSON line.
         {
             use std::io::Write;
             let mut f = std::fs::OpenOptions::new()
@@ -980,7 +877,6 @@ mod tests {
         logger.log_allow(sid, "agent", "fs:read", "/b").unwrap();
         logger.log_allow(sid, "agent", "fs:read", "/c").unwrap();
 
-        // Corrupt the MIDDLE line: real corruption must surface as CorruptLine.
         let content = std::fs::read_to_string(&path).unwrap();
         let mut lines: Vec<String> = content.lines().map(String::from).collect();
         lines[1] = "{this is not json".to_string();
@@ -1014,7 +910,6 @@ mod tests {
             write!(f, "{{\"seq\":3,\"prev_hash\":").unwrap();
         }
 
-        // A fresh open must link to the last VALID entry, never restart the chain.
         let mut reopened = AuditLogger::open(&path).unwrap();
         let e3 = reopened.log_allow(sid, "agent", "fs:read", "/c").unwrap();
         assert_eq!(e3.seq, 3, "seq must continue from last valid entry");
@@ -1047,7 +942,6 @@ mod tests {
         let first = logger.log_allow(sid, "agent", "fs:read", "/after").unwrap();
         assert!(first.prev_hash.starts_with("CHAIN:"));
 
-        // Attacker swaps the rotated file: the fresh file's CHAIN: link must no longer match.
         let dir = path.parent().unwrap();
         let stem = path.file_stem().unwrap().to_string_lossy().to_string();
         let ext = path
@@ -1066,7 +960,6 @@ mod tests {
         let rotated_path = rotated[0].path();
         let original = std::fs::read_to_string(&rotated_path).unwrap();
 
-        // Tamper inside the rotated file, leaving the fresh file untouched.
         let tampered = original.replace("/data/file_", "/data/EVIL_");
         assert_ne!(original, tampered, "tamper must change the file");
         std::fs::write(&rotated_path, &tampered).unwrap();
@@ -1291,7 +1184,6 @@ mod tests {
         let path = temp_log_path();
         cleanup(&path); // start clean
 
-        // Threads share one file: without locking, writes interleave and the chain breaks.
         let path = Arc::new(path);
         let mut handles = Vec::new();
 
@@ -1337,7 +1229,6 @@ mod tests {
 
     #[test]
     fn stale_logger_picks_up_new_tail_on_next_log() {
-        // A opens, B writes, A writes: A must pick up B's tail from disk.
         let path = temp_log_path();
         cleanup(&path);
 
@@ -1350,7 +1241,6 @@ mod tests {
             .log_allow(session, "agent-a", "fs:read", "/a.txt")
             .unwrap();
 
-        // B's stale in-memory tail ("genesis") must be corrected by the lock + re-read.
         logger_b
             .log_allow(session, "agent-b", "fs:read", "/b.txt")
             .unwrap();
@@ -1561,7 +1451,7 @@ mod tests {
             .log_allow(sid, "agent", "fs:read", "/new_file.txt")
             .unwrap();
         assert_eq!(entry.seq, 1, "new file should start at seq 1");
-        // The fresh file's first entry must link CHAIN:<tip>, not genesis — else rotated files could be swapped undetected.
+
         let rotated_tip = {
             let dir = path.parent().unwrap();
             let stem = path.file_stem().unwrap().to_string_lossy();
@@ -1596,8 +1486,6 @@ mod tests {
 
     #[test]
     fn verify_accepts_genesis_first_entry_after_empty_rotation() {
-        // Regression: rotating an EMPTY log leaves pending_chain_link None, so the fresh file's
-        // first entry is plain "genesis" — verify must accept that, not demand CHAIN:<tip>.
         let path = temp_log_path();
         cleanup(&path);
         let mut logger = AuditLogger::open(&path).unwrap();

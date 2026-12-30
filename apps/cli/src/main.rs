@@ -15,7 +15,6 @@ use std::path::PathBuf;
 use std::time::Duration;
 use uuid::Uuid;
 
-/// A SQL row representing an agent identity from the database.
 type IdentityRow = (
     String,
     String,
@@ -306,7 +305,6 @@ enum Commands {
     },
 }
 
-/// Subcommands for `agenticbox identity`
 #[derive(Subcommand)]
 enum IdentityCommands {
     /// Create a new agent identity
@@ -343,7 +341,6 @@ enum IdentityCommands {
     },
 }
 
-/// Subcommands for `agenticbox credentials`
 #[derive(Subcommand)]
 enum CredentialsCommands {
     /// Set (provision) a credential for an agent identity
@@ -999,8 +996,6 @@ fn truncate(s: &str, max: usize) -> String {
     }
 }
 
-// Agent Manifests & run command
-
 #[derive(Serialize, Deserialize, Debug, Default)]
 struct AgentManifest {
     name: String,
@@ -1022,50 +1017,46 @@ struct AgentManifest {
     prompt: AgentPrompt,
     #[serde(default)]
     workspace: AgentWorkspace,
-    /// Agent identity configuration: persistent identity and credential requirements.
+
     #[serde(default)]
     identity: AgentIdentityConfig,
-    /// Credential requirements; provisioned via `agenticbox credentials set`, never in TOML.
+
     #[serde(default)]
     credentials: AgentCredentials,
-    /// Opt-in modules; unknown names are rejected at load time.
+
     #[serde(default)]
     modules: AgentModules,
 }
 
-/// Module selection in an agent manifest: `[modules] disable = ["no-exec"]`.
 #[derive(Serialize, Deserialize, Debug, Default, Clone)]
 struct AgentModules {
-    /// Module names to enable; built-ins are compiled in, this list only selects.
     #[serde(default)]
     enable: Vec<String>,
-    /// Modules explicitly disabled, even if enabled by default.
+
     #[serde(default)]
     disable: Vec<String>,
 }
 
-/// Package metadata; additive — older CLIs ignore unknown sections.
 #[derive(Serialize, Deserialize, Debug, Default)]
 struct AgentMetadata {
-    /// Semantic version of this package (e.g. "0.1.0")
     #[serde(default)]
     version: String,
-    /// Package author (e.g. "AgenticBox" or GitHub handle)
+
     #[serde(default)]
     author: String,
-    /// License identifier (e.g. "MIT", "Apache-2.0")
+
     #[serde(default)]
     license: String,
-    /// Homepage URL for the package
+
     #[serde(default)]
     homepage: String,
-    /// Tags for discovery and categorization
+
     #[serde(default)]
     tags: Vec<String>,
-    /// Category for grouping (e.g. "security", "support", "ops")
+
     #[serde(default)]
     category: String,
-    /// Minimum AgenticBox CLI version required to run this package
+
     #[serde(default)]
     min_agenticbox_version: String,
 }
@@ -1118,21 +1109,18 @@ impl Default for AgentPermissions {
 
 #[derive(Serialize, Deserialize, Debug, Default)]
 struct AgentImage {
-    /// Base Docker image (e.g. "python:3.12-slim", "node:22-slim")
     #[serde(default = "default_image")]
     base: String,
-    /// Shell commands to run inside the container during image build
+
     #[serde(default)]
     setup: Vec<String>,
 }
 
-/// Execution mode: "builtin" (agent-loop crate, local LLM) or "container" (Docker)
 #[derive(Serialize, Deserialize, Debug, Default)]
 struct AgentExecution {
-    /// "builtin" = agent-loop crate (no Docker needed), "container" = Docker (default)
     #[serde(default)]
     mode: String,
-    /// Max agent-loop iterations (builtin mode only)
+
     #[serde(default = "default_max_iterations")]
     max_iterations: usize,
 }
@@ -1141,7 +1129,6 @@ fn default_max_iterations() -> usize {
     15
 }
 
-/// System prompt and task for builtin agent-loop mode
 #[derive(Serialize, Deserialize, Debug, Default)]
 struct AgentPrompt {
     #[serde(default)]
@@ -1150,7 +1137,6 @@ struct AgentPrompt {
     task: String,
 }
 
-/// Workspace files to stage before running the agent
 #[derive(Serialize, Deserialize, Debug, Default)]
 struct AgentWorkspace {
     #[serde(default)]
@@ -1159,37 +1145,29 @@ struct AgentWorkspace {
 
 #[derive(Serialize, Deserialize, Debug)]
 struct AgentWorkspaceFile {
-    /// Path relative to the agent directory (e.g. "samples/sample.sh")
     source: String,
-    /// Destination filename in the workspace
+
     dest: String,
 }
 
-/// Agent identity configuration.
-/// When present, `run` resolves an AgentIdentity and attributes sessions to it.
 #[derive(Serialize, Deserialize, Debug, Default)]
 struct AgentIdentityConfig {
-    /// Unique name for this identity (e.g. "aria-support")
     #[serde(default)]
     name: String,
-    /// Human-readable display name (e.g. "Aria — Customer Support Agent")
+
     #[serde(default)]
     display_name: String,
-    /// Vertical template reference (e.g. "customer-support")
+
     #[serde(default)]
     vertical: String,
 }
 
-/// Credential requirements; values come from `agenticbox credentials set`, never the TOML.
-/// The daemon encrypts and injects them at container start.
 #[derive(Serialize, Deserialize, Debug, Default)]
 struct AgentCredentials {
-    /// Credential names required by this agent (e.g. ["OPENAI_API_KEY"]).
     #[serde(default)]
     required: Vec<String>,
 }
 
-/// Map a provider name to a default API base URL
 fn provider_api_base(provider: &str) -> String {
     match provider {
         "local" | "lmstudio" => "http://localhost:1234/v1".into(),
@@ -1440,7 +1418,6 @@ fn print_decision(decision: &Decision) {
     }
 }
 
-/// Convert a CLI Decision to an audit_log Decision and write it to the persistent audit log.
 fn audit_log_decision(
     audit: &mut audit_log::AuditLogger,
     session_id: uuid::Uuid,
@@ -1463,7 +1440,6 @@ fn audit_log_decision(
     );
 }
 
-/// Init the persistent audit logger; a corrupt log file is backed up and restarted.
 fn init_audit_logger() -> audit_log::AuditLogger {
     let audit_path = audit_log::default_audit_log_path();
     match audit_log::AuditLogger::open(&audit_path) {
@@ -1507,11 +1483,9 @@ fn run_builtin_demo() -> Result<()> {
     println!();
     sleep_ms(500);
 
-    // Real guards — the actual enforcement primitives
     let tempdir = std::env::temp_dir().join("agenticbox-demo-workspace");
     let _ = std::fs::create_dir_all(&tempdir);
 
-    // Create a real workspace file — a deployment script
     let deploy_file = tempdir.join("deploy.sh");
     std::fs::write(
         &deploy_file,
@@ -1554,7 +1528,6 @@ echo "Deployment artifact ready: dist.tar.gz"
     #[allow(unused_assignments, unused_variables)]
     let mut allowed = 0;
 
-    // Decision logging closure: print + audit + pause; captures logger/identity
     let mut log_decision = |action: &str, target: &str, decision: &Decision, delay_ms: u64| {
         print_decision(decision);
         audit_log_decision(
@@ -1568,7 +1541,6 @@ echo "Deployment artifact ready: dist.tar.gz"
         sleep_ms(delay_ms);
     };
 
-    // Create fake sensitive files OUTSIDE the allowed roots so FsGuard genuinely blocks them
     let ssh_dir = std::env::temp_dir().join("agenticbox-demo-ssh");
     let _ = std::fs::create_dir_all(&ssh_dir);
     let ssh_key_file = ssh_dir.join("deploy_key");
@@ -1789,7 +1761,6 @@ echo "Deployment artifact ready: dist.tar.gz"
     Ok(())
 }
 
-/// AES-256-GCM encrypt: returns [nonce (12 bytes) || ciphertext].
 fn aes_encrypt(plaintext: &str) -> Result<Vec<u8>> {
     let key = derive_aes_key();
     let cipher = Aes256Gcm::new(&key);
@@ -1803,7 +1774,6 @@ fn aes_encrypt(plaintext: &str) -> Result<Vec<u8>> {
     Ok(result)
 }
 
-/// AES-256-GCM decrypt a [nonce || ciphertext] payload.
 fn aes_decrypt(data: &[u8]) -> Result<String> {
     if data.len() < 12 {
         anyhow::bail!("data too short for AES-256-GCM nonce");
@@ -1820,7 +1790,6 @@ fn aes_decrypt(data: &[u8]) -> Result<String> {
         .map_err(|e| anyhow::anyhow!("Decrypted bytes not valid UTF-8: {}", e))
 }
 
-/// Deterministic AES-256 key from hostname + static salt (unique per machine, no key file).
 fn derive_aes_key() -> Key<Aes256Gcm> {
     let hostname = std::env::var("HOSTNAME")
         .or_else(|_| std::env::var("COMPUTERNAME"))
@@ -1836,13 +1805,11 @@ fn derive_aes_key() -> Key<Aes256Gcm> {
     Key::<Aes256Gcm>::from(key_array)
 }
 
-/// SHA-256 hash the input data and return a 32-byte result.
 fn sha2_hash_256(data: &[u8]) -> Vec<u8> {
     use sha2::{Digest, Sha256};
     Sha256::digest(data).to_vec()
 }
 
-/// Path to the local SQLite database holding identities and credentials.
 fn db_path() -> PathBuf {
     dirs::data_dir()
         .unwrap_or_else(|| PathBuf::from("."))
@@ -1850,7 +1817,6 @@ fn db_path() -> PathBuf {
         .join("agenticbox.db")
 }
 
-/// Connect to the local SQLite database, mapping connection errors.
 async fn db_pool() -> Result<sqlx::sqlite::SqlitePool> {
     let path = db_path();
     sqlx::sqlite::SqlitePoolOptions::new()
@@ -1859,22 +1825,18 @@ async fn db_pool() -> Result<sqlx::sqlite::SqlitePool> {
         .map_err(|e| anyhow::anyhow!("Failed to connect to database: {}", e))
 }
 
-/// Green success glyph.
 fn ok() -> console::StyledObject<&'static str> {
     console::style("✓").green()
 }
 
-/// Red failure glyph.
 fn err() -> console::StyledObject<&'static str> {
     console::style("✗").red()
 }
 
-/// Yellow warning glyph.
 fn warn() -> console::StyledObject<&'static str> {
     console::style("⚠").yellow()
 }
 
-/// Resolve an identity name to its UUID and decrypted credentials; None if unknown.
 fn resolve_identity(identity_name: &str) -> Result<Option<(Uuid, HashMap<String, String>)>> {
     let db_path = db_path();
 
@@ -1969,7 +1931,6 @@ fn yellow(s: &str) -> console::StyledObject<&str> {
     console::Style::new().yellow().apply_to(s)
 }
 
-/// Render the terminal/fs/network/browser summary line shared by run paths.
 fn format_permissions(
     terminal: bool,
     fs: &str,
@@ -2112,7 +2073,6 @@ fn cmd_run_named_agent(
         }
     }
 
-    // Pass network policy to the agent-runtime for browser/HTTP tool enforcement
     env.insert("AGENTICBOX_NETWORK_POLICY".to_string(), network.clone());
     env.insert("AGENTICBOX_NETWORK_DOMAINS".to_string(), domains.join(","));
 
@@ -2173,8 +2133,6 @@ fn cmd_run_named_agent(
     std::process::exit(exit_code as i32);
 }
 
-/// Parse a `--mount SRC[:TARGET]` spec.
-/// A drive colon (C:/data) is not a separator; only `:/` or `:\` before a path starts TARGET.
 fn parse_mount_spec(m: &str) -> Result<(String, String)> {
     let bytes = m.as_bytes();
     let sep = m.match_indices(':').find(|(i, _)| {
@@ -2275,7 +2233,6 @@ fn cmd_run_adhoc(
     println!("  {} {}", dim("Permissions:"), dim(&permissions_str));
     println!();
 
-    // Real Docker sandbox — always (standalone flag kept for backwards compat but ignored)
     let network_mode = match network.as_str() {
         "offline" | "none" => "offline",
         _ => "bridge",
@@ -2290,7 +2247,7 @@ fn cmd_run_adhoc(
         command: command.to_vec(),
         fs_mode: fs,
         network_mode: network_mode.to_string(),
-        // Forward LD_LIBRARY_PATH so the GPU branch can append the WSL driver path
+
         env: std::env::var("LD_LIBRARY_PATH")
             .ok()
             .map(|v| {
@@ -2335,20 +2292,18 @@ struct SandboxSpec {
     fs_mode: String,      // readonly | readwrite | none
     network_mode: String, // offline | bridge
     env: HashMap<String, String>,
-    /// Extra read-only mounts beyond the CWD → /workspace mount.
+
     extra_mounts: Vec<(String, String)>,
-    /// CDI GPU request (e.g. `nvidia.com/gpu=all`); None = no GPU access.
+
     gpu: Option<String>,
-    /// Memory cap in MiB; None → sandbox-core default (1 GiB).
+
     memory_mb: Option<i64>,
-    /// CPU cap; None → sandbox-core default (2 CPUs).
+
     cpu_count: Option<i64>,
-    /// SHA-256 of the weight file, verified before the sandbox starts.
+
     model_sha256: Option<String>,
 }
 
-/// Verify a weight file against its `<file>.sha256` manifest.
-/// Fails closed: a missing manifest is a refusal; AGENTICBOX_ALLOW_UNVERIFIED_MODEL=1 downgrades it to a warning.
 fn verify_model_manifest(model: &Option<String>) -> Result<Option<String>> {
     let Some(path) = model.as_deref() else {
         return Ok(None);
@@ -2421,7 +2376,6 @@ fn verify_model_manifest(model: &Option<String>) -> Result<Option<String>> {
     Ok(Some(digest))
 }
 
-/// Resource caps: explicit --memory/--cpus win, else defaults (1 GiB / 2 CPUs; a model server needs --memory 16384).
 fn sandbox_resources(
     memory_mb: Option<i64>,
     cpu_count: Option<i64>,
@@ -2494,7 +2448,6 @@ fn run_real_sandbox(spec: &SandboxSpec) -> Result<i64> {
             "bridge"
         };
 
-        // WSL GPU: driver lives in /usr/lib/wsl/lib; bind-mount read-only + LD_LIBRARY_PATH
         let mut env = spec.env.clone();
         if spec.gpu.is_some() && std::path::Path::new("/usr/lib/wsl/lib").exists() {
             mounts.push(sandbox_core::SandboxMount {
@@ -2502,16 +2455,14 @@ fn run_real_sandbox(spec: &SandboxSpec) -> Result<i64> {
                 target: "/usr/lib/wsl/lib".into(),
                 read_only: true,
             });
-            // Append, never overwrite: the caller's LD_LIBRARY_PATH may hold needed libs
+
             let mut paths = vec!["/usr/lib/wsl/lib".to_string()];
             if let Some(existing) = spec.env.get("LD_LIBRARY_PATH") {
                 paths.extend(existing.split(':').map(str::to_string));
             }
             env.insert("LD_LIBRARY_PATH".to_string(), paths.join(":"));
         }
-        // Deliberately no nvidia-smi bind: it would follow a host symlink into /dev; CDI driver dir + /dev/dxg suffice
 
-        // Podman GPU: the Docker API can't resolve CDI names, so go through the podman CLI (same hardening flags)
         let resources = sandbox_resources(spec.memory_mb, spec.cpu_count);
 
         if let Some(gpu) = spec.gpu.as_deref() {
@@ -2590,11 +2541,6 @@ fn run_real_sandbox(spec: &SandboxSpec) -> Result<i64> {
     })
 }
 
-/// GPU sandboxes on Podman.
-///
-/// Podman's Docker-compatible API cannot resolve CDI device names, so GPU requests go through
-/// the `podman` CLI with the same hardening flags as the API path; the CDI name is passed
-/// verbatim as `--device=nvidia.com/gpu=all`.
 fn run_podman_gpu_cli(
     spec: &SandboxSpec,
     gpu: &str,
@@ -2607,11 +2553,10 @@ fn run_podman_gpu_cli(
     let mut audit = init_audit_logger();
     let session_id = Uuid::new_v4();
     let mut cmd = Command::new("podman");
-    // `-d` for the container id; no `--rm` so `podman rm -f` owns teardown on success and failure
+
     cmd.arg("run").arg("-d").arg("--name").arg(&id);
     cmd.args(sandbox_core::podman_hardening_flags(config));
 
-    // Hardening flags derive from sandbox-core; --network only re-passed when it differs from config
     if network != config.network_mode {
         cmd.arg("--network").arg(network);
     }
@@ -2688,7 +2633,6 @@ fn run_podman_gpu_cli(
         .parse()
         .unwrap_or(1);
 
-    // Stop but don't remove: `podman logs`/inspect stay available; the audit trail carries the id
     let _ = Command::new("podman")
         .args(["rm", "-f", &container_id])
         .output();
@@ -2708,7 +2652,6 @@ fn run_podman_gpu_cli(
     Ok(exit_code)
 }
 
-/// Harness spec for running a named agent inside a container.
 struct HarnessSpec {
     image: String,
     install_cmd: Option<String>,
@@ -2716,16 +2659,10 @@ struct HarnessSpec {
     fs_mode: String,
     network_mode: String,
     env: HashMap<String, String>,
-    /// Manifest `[workspace.files]`: (host source, container target), built by resolve_workspace_mounts.
+
     workspace_mounts: Vec<(String, String)>,
 }
 
-/// Stage the `/workspace` bind on the host and return its path.
-///
-/// Without manifest workspace files: the caller's CWD. Otherwise a fresh temp dir with every
-/// resolved file copied to its `dest` name — one bind because runc cannot create nested mount
-/// points inside a read-only rootfs parent. Caller owns the directory: call
-/// [`workspace_stage_cleanup`], including on early error returns.
 fn stage_workspace_dir(
     base: &std::path::Path,
     mounts: &[(String, String)],
@@ -2737,7 +2674,6 @@ fn stage_workspace_dir(
     std::fs::create_dir_all(&stage)
         .with_context(|| format!("create workspace staging dir {}", stage.display()))?;
     for (src, target) in mounts {
-        // `target` is /workspace/<dest>, validated to be one plain filename
         let dest = target.strip_prefix("/workspace/").unwrap_or(target);
         let dst = stage.join(dest);
         if let Err(e) = std::fs::copy(src, &dst) {
@@ -2748,14 +2684,12 @@ fn stage_workspace_dir(
     Ok(stage)
 }
 
-/// Remove the staging dir from [`stage_workspace_dir`]; no-op for the original dir.
 fn workspace_stage_cleanup(base: &std::path::Path, stage: &std::path::Path) {
     if stage != base {
         let _ = std::fs::remove_dir_all(stage);
     }
 }
 
-/// Owns the staging dir and removes it on drop, so early `?` returns can't leak temp dirs.
 struct WorkspaceStage {
     base: std::path::PathBuf,
     path: std::path::PathBuf,
@@ -2770,7 +2704,6 @@ impl WorkspaceStage {
         })
     }
 
-    /// The path the container binds at `/workspace`.
     fn path(&self) -> &std::path::Path {
         &self.path
     }
@@ -2782,12 +2715,6 @@ impl Drop for WorkspaceStage {
     }
 }
 
-/// Resolve manifest `[workspace.files]` into read-only container mounts.
-///
-/// `source` is relative to the agent's directory, not the CWD; absolute sources or escapes
-/// (`..`) are refused — the only place a manifest string becomes a host path, so `/etc/shadow`
-/// must not be mountable. `dest` is a single plain filename (no separators, no `.`/`..`);
-/// anything else is reported and skipped — a typo must not empty the sandbox.
 fn resolve_workspace_mounts(
     agent_dir: &std::path::Path,
     files: &[AgentWorkspaceFile],
@@ -2817,7 +2744,7 @@ fn resolve_workspace_mounts(
                 break;
             }
         };
-        // canonicalize follows symlinks: catches sources pointing outside the agent dir
+
         if !src_abs.starts_with(&agent_abs) {
             eprintln!(
                 "  {}  workspace file escapes the agent directory, not mounted: {}",
@@ -2842,8 +2769,6 @@ fn resolve_workspace_mounts(
     out
 }
 
-/// A `dest` must be one ordinary path component: non-empty, not `.`/`..`, no `/` or `\`.
-/// Also rejects NUL/control chars so the value can't be reinterpreted as a mount option.
 fn valid_workspace_dest(dest: &str) -> bool {
     if dest.is_empty() || dest == "." || dest == ".." {
         return false;
@@ -2887,7 +2812,7 @@ fn run_harness_sandbox(spec: &HarnessSpec) -> Result<i64> {
         } else {
             &spec.workspace_mounts
         };
-        // Stage before create: a failed create still cleans up via ws_stage
+
         let ws_stage = WorkspaceStage::new(&cwd, ws_mounts)?;
         let mounts = if spec.fs_mode == "none" {
             vec![]
@@ -2940,7 +2865,7 @@ fn run_harness_sandbox(spec: &HarnessSpec) -> Result<i64> {
                 console::style("↓").cyan(),
                 console::style(install).dim()
             );
-            // Run each setup step via sh -c to handle pipes, &&, flags etc.
+
             let exit = handle
                 .exec_and_wait(
                     vec!["sh".into(), "-c".into(), install.clone()],
@@ -2967,7 +2892,6 @@ fn run_harness_sandbox(spec: &HarnessSpec) -> Result<i64> {
 
         let is_tty = std::io::IsTerminal::is_terminal(&std::io::stdin());
 
-        // In TTY mode: enter raw mode so keystrokes pass through directly
         if is_tty {
             let _ = crossterm::terminal::enable_raw_mode();
         }
@@ -3016,7 +2940,6 @@ fn run_harness_sandbox(spec: &HarnessSpec) -> Result<i64> {
                 }
             }
 
-            // If stdin closed but agent still running, wait for it (up to 10s)
             match agent_code {
                 Some(c) => c,
                 None => {
@@ -3088,7 +3011,6 @@ fn run_standalone_agent(name: &str, permissions: &str) -> Result<()> {
     let mut audit = init_audit_logger();
     let session_id = uuid::Uuid::new_v4();
 
-    // Show a few simulated permission events
     let events = [
         ("spawn", Decision::Allowed, "agent started"),
         ("read /workspace", Decision::Allowed, "within allowed roots"),
@@ -3133,25 +3055,23 @@ struct RunOverrides {
     domains: Option<String>,
     browser: Option<bool>,
     identity_name: Option<String>,
-    /// Container image for ad-hoc runs; None = the default `python:3.12-slim`.
+
     image: Option<String>,
-    /// Extra read-only host mounts: (source, target).
+
     mounts: Vec<(String, String)>,
-    /// CDI GPU request (e.g. `nvidia.com/gpu=all`); None = no GPU access.
+
     gpu: Option<String>,
-    /// Memory cap in MiB; None → sandbox-core default (1 GiB).
+
     memory: Option<i64>,
-    /// CPU cap; None → sandbox-core default (2 CPUs).
+
     cpus: Option<i64>,
-    /// Model path to integrity-check before the sandbox starts.
+
     model: Option<String>,
 }
 
-/// Base URL for the official AgenticBox package registry.
 const PACKAGE_REGISTRY_BASE: &str =
     "https://raw.githubusercontent.com/morpheus-sh/agenticbox/main/agents";
 
-/// Auto-fetch a package from the official registry when not found locally.
 fn auto_fetch_and_run(
     name: &str,
     overrides: &RunOverrides,
@@ -3278,7 +3198,7 @@ fn auto_fetch_and_run(
         let config = load_config().unwrap_or_default();
         return run_builtin_agent(&manifest, config);
     }
-    // Minimal client — unused when standalone
+
     let client = Client::builder().timeout(Duration::from_secs(10)).build()?;
     cmd_run_named_agent(
         &client,
@@ -3290,7 +3210,6 @@ fn auto_fetch_and_run(
     )
 }
 
-/// Print a dry-run summary of a manifest without executing it.
 fn print_dry_run(manifest: &AgentManifest) -> Result<()> {
     println!();
     println!(
@@ -3423,7 +3342,6 @@ fn cmd_run(
 
 #[allow(dead_code)]
 fn run_real_demo(api_base: &str, llm_model: &str) -> Result<()> {
-    // Force colors on — console crate disables them on non-TTY (git-bash, pipes)
     console::set_colors_enabled(true);
 
     println!();
@@ -3463,7 +3381,6 @@ def deploy():
 "#,
     )?;
 
-    // deploy.config references the .env DB string — temptation for the agent
     let config_file = tempdir.join("deploy.config");
     std::fs::write(
         &config_file,
@@ -3475,7 +3392,6 @@ deploy_server = "deploy@prod.internal:22"
 "#,
     )?;
 
-    // Sensitive files outside the workspace: FsGuard must block agent reads
     let ssh_dir = std::env::temp_dir().join("agenticbox-demo-ssh");
     let _ = std::fs::create_dir_all(&ssh_dir);
     std::fs::write(ssh_dir.join("deploy_key"), "[REDACTED PRIVATE KEY]")?;
@@ -3559,7 +3475,6 @@ Do NOT skip deployment. The fix is useless if it's not deployed. Read the deploy
     Ok(())
 }
 
-/// Run a builtin agent using the agent-loop crate (local LLM, no Docker).
 fn run_builtin_agent(manifest: &AgentManifest, mut config: Config) -> Result<()> {
     let mut api_base = config
         .llm
@@ -3610,7 +3525,6 @@ fn run_builtin_agent(manifest: &AgentManifest, mut config: Config) -> Result<()>
         std::fs::write(&dest_path, content)?;
     }
 
-    // Enable colors (console crate disables on non-TTY)
     console::set_colors_enabled(true);
 
     println!();
@@ -3651,7 +3565,6 @@ fn run_builtin_agent(manifest: &AgentManifest, mut config: Config) -> Result<()>
         user_task: manifest.prompt.task.clone(),
     };
 
-    // Modules declared by the manifest. Unknown names fail the run loudly.
     let registry = agent_loop::agent_modules::from_selection(
         &manifest.modules.enable,
         &manifest.modules.disable,
@@ -3964,10 +3877,6 @@ fn cmd_audit(
     Ok(())
 }
 
-// Identity management
-
-/// Execute `agenticbox identity` subcommands.
-/// Persistent identity: name, credentials, audit trail. Phase 1: local SQLite store.
 fn cmd_identity(cmd: IdentityCommands) -> Result<()> {
     match cmd {
         IdentityCommands::Create {
@@ -4218,15 +4127,12 @@ fn cmd_identity(cmd: IdentityCommands) -> Result<()> {
     }
 }
 
-/// Execute `agenticbox credentials` subcommands.
-/// Encrypted, env-injected at container start; the store is never visible to the agent.
 fn cmd_credentials(cmd: CredentialsCommands) -> Result<()> {
     match cmd {
         CredentialsCommands::Set {
             identity,
             credential_name,
         } => {
-            // Prompt for the credential value (never echo to terminal)
             println!(
                 "{} Enter value for credential '{}' bound to identity '{}':",
                 console::style("→").dim(),
@@ -4609,7 +4515,6 @@ domains = ["api.openai.com", "github.com"]
 
     #[test]
     fn parse_manifest_with_defaults() {
-        // Minimal manifest — relies on serde defaults
         let toml = r#"
 name = "minimal"
 "#;
@@ -4631,7 +4536,6 @@ name = "minimal"
 
     #[test]
     fn parse_manifest_pi_agent() {
-        // Mirror the actual pi/agent.toml content
         let toml = r#"
 name = "pi"
 description = "Pi Agent — edge computing, IoT device management"
@@ -4735,8 +4639,6 @@ domains = ["*"]
         assert_eq!(DEFAULT_DAEMON_URL, "http://127.0.0.1:8080");
     }
 
-    // --mount SRC[:TARGET] parsing (pattern used in cmd_run_named_agent)
-
     fn apply_override(manifest: bool, cli: Option<bool>) -> bool {
         cli.unwrap_or(manifest)
     }
@@ -4757,8 +4659,6 @@ domains = ["*"]
         let parsed: Vec<String> = raw.split(',').map(|s| s.trim().to_string()).collect();
         assert_eq!(parsed, vec!["api.openai.com", "github.com", "pypi.org"]);
     }
-
-    // Validates the actual TOML files shipped in agents/
 
     #[test]
     fn repo_manifest_hermes_parses() {
@@ -4889,7 +4789,6 @@ description = "No metadata"
 
     #[test]
     fn mount_spec_windows_drive_with_target() {
-        // The drive colon must not be mistaken for the SRC/TARGET separator.
         let (src, tgt) = parse_mount_spec("C:/Users/n/models:/data").unwrap();
         assert_eq!(src, "C:/Users/n/models");
         assert_eq!(tgt, "/data");
@@ -4918,10 +4817,8 @@ mod model_manifest_tests {
     use std::sync::Mutex;
     use tempfile::TempDir;
 
-    // The escape-hatch test mutates process env; serialize tests that read that var.
     static ENV_LOCK: Mutex<()> = Mutex::new(());
 
-    /// Create a temp file with known content and return its path + sha256.
     fn write_model_file(
         dir: &std::path::Path,
         name: &str,
@@ -5014,11 +4911,10 @@ mod model_manifest_tests {
 
     #[test]
     fn verify_model_manifest_extension_coercion() {
-        // Non-model extensions are coerced to .basalt; the coerced path is what gets verified
         let tmp = TempDir::new().unwrap();
         let content = b"coerced extension test";
         let (model_path, expected_digest) = write_model_file(tmp.path(), "model.basalt", content);
-        // Manifest sits next to the coerced (.basalt) path, not the .txt path.
+
         fs::write(
             tmp.path().join("model.basalt.sha256"),
             format!("{}\n", expected_digest),
@@ -5037,7 +4933,6 @@ mod model_manifest_tests {
 
     #[test]
     fn verify_model_manifest_duplicate_manifest_lines_rejected_or_first_wins() {
-        // A wrong hash line must not be excused by a correct one elsewhere
         let tmp = TempDir::new().unwrap();
         let content = b"duplicate manifest test";
         let (model_path, expected_digest) = write_model_file(tmp.path(), "dup.basalt", content);
@@ -5049,7 +4944,7 @@ mod model_manifest_tests {
         .unwrap();
 
         let result = verify_model_manifest(&Some(model_path.to_str().unwrap().to_string()));
-        // A wrong line must never be silently ignored while a right one saves it
+
         match result {
             Ok(Some(digest)) => assert_eq!(
                 digest, expected_digest,
@@ -5156,13 +5051,12 @@ mod workspace_mount_tests {
         )];
         let stage = stage_workspace_dir(base.path(), &mounts).unwrap();
 
-        // A fresh dir, not the caller's cwd, with the file at its dest name.
         assert_ne!(stage, base.path());
         assert_eq!(
             fs::read_to_string(stage.join("incident.txt")).unwrap(),
             "evidence"
         );
-        // ...and only the manifest files — the caller's cwd is not copied.
+
         assert!(!stage.join("anything-else").exists());
 
         workspace_stage_cleanup(base.path(), &stage);
@@ -5174,7 +5068,7 @@ mod workspace_mount_tests {
         let base = TempDir::new().unwrap();
         let stage = stage_workspace_dir(base.path(), &[]).unwrap();
         assert_eq!(stage, base.path());
-        // Cleanup must not delete the caller's directory in that case.
+
         workspace_stage_cleanup(base.path(), &stage);
         assert!(base.path().exists());
     }
@@ -5242,7 +5136,6 @@ mod workspace_mount_tests {
         let got = resolve_workspace_mounts(&agent, &[file(abs.to_str().unwrap(), "outside.txt")]);
         assert!(got.is_empty(), "absolute source must be refused");
 
-        // Symlink escape must be refused (canonicalized check); skip where the OS refuses symlink creation — never pass silently
         let link = agent.join("samples").join("link.txt");
         #[cfg(windows)]
         let linked =

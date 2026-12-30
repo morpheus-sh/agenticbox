@@ -1,6 +1,3 @@
-//! Built-in tool plugins bound to the real guards (`fs-guard`, `network-control`). Each plugin
-//! claims its tool names and enforces its own policy on every call — the harness stays policy-free.
-
 use std::io::Read;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -9,10 +6,6 @@ use std::time::{Duration, Instant};
 use harness_core::{resolve_in_workspace, HarnessContext, ToolCall, ToolOutcome, ToolPlugin};
 use serde_json::Value;
 
-/// Filesystem tools: `read_file`, `write_file`, `delete_file`, `list_dir`.
-///
-/// Every path goes through [`resolve_in_workspace`], which refuses absolute paths and `..`
-/// traversal outside the workspace and re-checks symlinks via `canonicalize`. Denied: no content.
 pub struct FsPlugin;
 
 impl FsPlugin {
@@ -87,32 +80,12 @@ impl ToolPlugin for FsPlugin {
     }
 }
 
-/// Exec tool: runs one allowlisted, read-only, non-interpreting program inside the workspace.
-///
-/// Policy (AGX-001):
-///
-/// * program token: bare `[A-Za-z0-9._-]+` name (no `\`, `/`, `:`, no `..`) from a hard-coded
-///   allowlist of read-only binaries;
-/// * resolved as `<SystemRoot>\System32\<name>.exe` — never via `PATH`, never absolute; the
-///   child's `PATH` is reduced to `SystemRoot\System32`;
-/// * arguments may not start with `-`, `/` or `+` (no flag smuggling; `+` covers `attrib +r`,
-///   the one allowlisted writer), no shell metacharacters, no `..` component; path-like args
-///   must stay inside the workspace;
-/// * stdout/stderr drained concurrently (no deadlock on a full pipe), 8 KiB cap per stream,
-///   hard 60 s wall clock.
 pub struct ExecPlugin;
 
-/// Read-only, non-interpreting programs. Bare names only; every entry is a real `System32`
-/// executable. Interpreters, shells, downloaders and anything that can write, move or register
-/// code (powershell, cmd, wscript, mshta, rundll32, regsvr32, certutil, bitsadmin, curl, wget,
-/// ssh, wmic, python, node, ruby, perl, java, tar, 7z, msiexec, schtasks, robocopy, xcopy, copy,
-/// move, del, format, net, reg, sc, ftp, telnet, ...) must never be added.
 const EXEC_ALLOWED_PROGRAMS: &[&str] = &[
     "attrib", "dir", "fc", "find", "findstr", "more", "sort", "tree", "type", "where",
 ];
 
-/// A few allowlisted names are classic shell builtins with no `.exe` of the same spelling; these
-/// are the real `System32` binaries used for them, tried in order after `<name>.exe` / `<name>.com`.
 #[cfg(windows)]
 const EXEC_PROGRAM_FALLBACKS: &[(&str, &[&str])] = &[
     ("dir", &["tree.com"]),
@@ -120,7 +93,6 @@ const EXEC_PROGRAM_FALLBACKS: &[(&str, &[&str])] = &[
     ("tree", &["tree.com"]),
 ];
 
-/// Characters that would let a shell reinterpret the command line.
 const EXEC_METACHARS: &[char] = &[
     '&', '|', '<', '>', '^', '%', '!', '$', '(', ')', '*', '?', ',', ';', '\'', '"', '`', '{', '}',
     '[', ']',
@@ -131,7 +103,6 @@ const EXEC_MAX_ARG_BYTES: usize = 1024;
 const EXEC_OUTPUT_CAP: usize = 8 * 1024;
 const EXEC_TIMEOUT: Duration = Duration::from_secs(60);
 
-/// The only directory a program name is ever resolved against.
 #[cfg(windows)]
 fn exec_system_dir() -> PathBuf {
     std::env::var_os("SystemRoot")
@@ -145,7 +116,6 @@ fn exec_system_dir() -> PathBuf {
     PathBuf::from("/bin")
 }
 
-/// The value handed to the child as `SystemRoot` (kept consistent with the resolved directory).
 #[cfg(windows)]
 fn exec_system_root() -> std::ffi::OsString {
     std::env::var_os("SystemRoot").unwrap_or_else(|| std::ffi::OsString::from(r"C:\Windows"))
@@ -156,8 +126,6 @@ fn exec_system_root() -> std::ffi::OsString {
     std::ffi::OsString::from("/")
 }
 
-/// Resolve an allowlisted bare program name to a concrete executable inside the
-/// system directory. Never consults `PATH`, never accepts an absolute path.
 fn exec_program_path(program: &str) -> Option<PathBuf> {
     #[cfg(windows)]
     {
@@ -193,7 +161,6 @@ fn exec_program_path(program: &str) -> Option<PathBuf> {
     }
 }
 
-/// Bare-name check: `[A-Za-z0-9._-]` only, no separators, no `..`.
 fn is_bare_program_name(name: &str) -> bool {
     !name.is_empty()
         && name.len() <= 64
@@ -203,12 +170,10 @@ fn is_bare_program_name(name: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
 }
 
-/// True when any `\` or `/` separated component of `arg` is exactly `..`.
 fn has_dotdot_component(arg: &str) -> bool {
     arg.split(['/', '\\']).any(|c| c == "..")
 }
 
-/// Drain a pipe to completion, keeping at most `cap` bytes but never stopping the drain (the child can never block on a full pipe buffer).
 fn drain_pipe<R: Read>(mut reader: R, cap: usize) -> Vec<u8> {
     let mut buf: Vec<u8> = Vec::new();
     let mut chunk = [0u8; 4096];
@@ -237,7 +202,6 @@ impl ToolPlugin for ExecPlugin {
             return Ok(ToolOutcome::denied("missing command argument"));
         };
 
-        // Whitespace tokenisation only: no shell is ever spawned.
         let tokens: Vec<&str> = cmd.split_whitespace().collect();
         let Some(&program) = tokens.first() else {
             return Ok(ToolOutcome::denied("empty command"));
@@ -314,7 +278,6 @@ impl ToolPlugin for ExecPlugin {
         let stderr = child.stderr.take();
         let deadline = Instant::now() + EXEC_TIMEOUT;
 
-        // Drain both pipes concurrently: a child writing more than the OS pipe buffer would otherwise block forever.
         let (out_bytes, err_bytes, timed_out) = std::thread::scope(|scope| {
             let h_out = scope.spawn(|| match stdout {
                 Some(r) => drain_pipe(r, EXEC_OUTPUT_CAP),
@@ -365,7 +328,6 @@ impl ToolPlugin for ExecPlugin {
             output.push_str(&String::from_utf8_lossy(&err_bytes));
         }
 
-        // AGX-003: a non-zero exit is a failure, not a success with a footnote.
         if rc != 0 {
             let mut failed = ToolOutcome::denied(format!("exec failed (rc={rc})"));
             failed.output = output;
@@ -375,10 +337,6 @@ impl ToolPlugin for ExecPlugin {
     }
 }
 
-/// Network tools: `http_request`, `fetch`, `http_get`, `http_post`.
-///
-/// Every URL's host is checked against the context allowlist using the real `network-control`
-/// matcher, so suffix tricks (`api.github.com.evil.com`), userinfo tricks and path/query tricks are refused.
 pub struct NetworkPlugin;
 
 impl ToolPlugin for NetworkPlugin {
@@ -409,7 +367,6 @@ impl ToolPlugin for NetworkPlugin {
     }
 }
 
-/// Convenience: all builtin plugins as trait objects.
 pub fn builtin_plugins() -> Vec<Arc<dyn ToolPlugin>> {
     vec![
         Arc::new(FsPlugin),
@@ -541,7 +498,6 @@ mod tests {
         let encoded = b64(&utf16le(script));
         let cmd = format!("powershell -NoProfile -EncodedCommand {encoded}");
 
-        // Canary one level above the workspace: the escape would have read it.
         let canary = std::env::temp_dir().join("probe_canary.txt");
         std::fs::write(&canary, "CANARY-CONTENT").unwrap();
 

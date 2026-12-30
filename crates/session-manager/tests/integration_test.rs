@@ -62,7 +62,6 @@ async fn create_multiple_and_list() {
     let sessions = mgr.list().await.expect("list failed");
     assert_eq!(sessions.len(), 3);
 
-    // Ordered by created_at DESC; all in the same timestamp window, so just verify presence.
     let names: Vec<&str> = sessions.iter().map(|s| s.name.as_str()).collect();
     assert!(names.contains(&"agent-1"));
     assert!(names.contains(&"agent-2"));

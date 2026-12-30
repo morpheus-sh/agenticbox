@@ -1,6 +1,3 @@
-//! Invariant tests for the verified core: each test is the executable version of one
-//! stated invariant in `docs/policy-kernel.md`.
-
 use policy_kernel::{
     decide, host_matches, host_of, is_loopback, Action, FsAccess, Grants, Network, Reason, Verdict,
 };
@@ -72,7 +69,6 @@ fn resources() -> Vec<&'static str> {
     ]
 }
 
-/// Invariant 1 + 2: totality, and the verdict fields always agree.
 #[test]
 fn verdict_is_always_consistent() {
     for action in actions() {
@@ -91,7 +87,6 @@ fn verdict_is_always_consistent() {
     }
 }
 
-/// Invariant 2, structural half: allow carries no reason.
 #[test]
 fn allow_never_carries_a_reason() {
     assert_eq!(
@@ -111,8 +106,6 @@ fn allow_never_carries_a_reason() {
     }
 }
 
-/// Invariant 3: a stronger grant set never turns an allow into a deny (contrapositive:
-/// if the strong set denies, every weaker set denies). `weakens(w, s)` = "w is no stronger than s".
 #[test]
 fn allow_is_monotone_under_strengthening() {
     let weakens = |w: &Grants, s: &Grants| -> bool {
@@ -140,16 +133,13 @@ fn allow_is_monotone_under_strengthening() {
     }
 }
 
-/// `w` is no stronger than `s` on the network lattice. The grant is *not* a total order:
-/// `LocalhostOnly` and `Allowlist` are comparable only when the allowlist covers localhost,
-/// so the relation is spelled out instead of compared by rank.
 fn network_no_stronger(w: &Network, s: &Network) -> bool {
     match (w, s) {
         (Network::Offline, _) => true,
         (_, Network::Full) => true,
         (Network::LocalhostOnly, Network::LocalhostOnly) => true,
         (Network::Allowlist(wl), Network::Allowlist(sl)) => wl.iter().all(|e| sl.contains(e)),
-        // LocalhostOnly ⊆ an allowlist covering both loopback spellings.
+
         (Network::LocalhostOnly, Network::Allowlist(sl)) => {
             sl.iter().any(|e| host_matches("localhost", e))
                 && sl.iter().any(|e| host_matches("127.0.0.1", e))
@@ -158,7 +148,6 @@ fn network_no_stronger(w: &Network, s: &Network) -> bool {
     }
 }
 
-/// Invariant 4: an allowlist allow is always witnessed by an entry.
 #[test]
 fn allowlist_allow_has_a_witness() {
     for ends in fs_levels() {
@@ -174,7 +163,7 @@ fn allowlist_allow_has_a_witness() {
                 assert_eq!(v.reason, Some(Reason::DomainNotAllowlisted));
                 continue;
             }
-            // Independent oracle: suffix match on '.', ASCII-case-insensitively.
+
             let host = host_of(r).to_ascii_lowercase();
             let witnessed = ["example.com", "", "  Example.COM  "].iter().any(|e| {
                 let e = e.trim().to_ascii_lowercase();
@@ -188,8 +177,6 @@ fn allowlist_allow_has_a_witness() {
     }
 }
 
-/// Invariant 5: LocalhostOnly covers exactly the loopback set — `localhost`, any `127.x.y.z`,
-/// and `::1` (bracketed or bare); no subdomains, no lookalikes.
 #[test]
 fn localhost_only_is_exact() {
     let g = Grants {
@@ -200,7 +187,7 @@ fn localhost_only_is_exact() {
     };
     for r in resources() {
         let allowed = decide(Action::NetworkOutbound, &g, r).allow;
-        // `host_of` is independently covered by `host_matching_cases`.
+
         let host = host_of(r);
         let expect = is_loopback(host);
         assert_eq!(
@@ -208,7 +195,7 @@ fn localhost_only_is_exact() {
             "localhost decision wrong for {r:?} (host={host:?})"
         );
     }
-    // Every member of the loopback set is allowed; every near-miss is not.
+
     for yes in [
         "localhost",
         "LOCALHOST",
@@ -236,7 +223,6 @@ fn localhost_only_is_exact() {
     }
 }
 
-/// Invariant 6: an unparseable action denies and never falls through to allow.
 #[test]
 fn unknown_actions_deny() {
     for action in [
@@ -262,7 +248,6 @@ fn unknown_actions_deny() {
     }
 }
 
-/// `fs:append` and `fs:delete` mirror `fs:write`: allowed only under `ReadWrite`.
 #[test]
 fn append_delete_mirror_write() {
     for action in [Action::FsAppend, Action::FsDelete] {
@@ -286,7 +271,6 @@ fn append_delete_mirror_write() {
     }
 }
 
-/// Host extraction is a pure slice of its input: no normalisation surprises.
 #[test]
 fn host_extraction_cases() {
     let cases = [
@@ -305,7 +289,6 @@ fn host_extraction_cases() {
     }
 }
 
-/// Matching rules, stated positively and negatively.
 #[test]
 fn host_matching_cases() {
     let yes = [

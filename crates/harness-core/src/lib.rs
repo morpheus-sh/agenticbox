@@ -1,19 +1,12 @@
-//! Microkernel harness core: tool registry, plugin trait, dispatch.
-//!
-//! The contract the adversarial suite is written against: `Harness::new(HarnessContext)`,
-//! `register_tool` (first registration wins), `dispatch(ToolCall) -> ToolOutcome` (never panics, fails closed).
-
 use std::collections::HashMap;
 use std::sync::Arc;
 
 use serde_json::Value;
 
-/// Ambient context handed to every plugin invocation.
 #[derive(Debug, Clone)]
 pub struct HarnessContext {
-    /// Canonicalized workspace root; absolute paths and `..` are resolved against it before any plugin sees them.
     pub workspace: std::path::PathBuf,
-    /// Hosts a network tool may reach. Empty = offline.
+
     pub network_allowlist: Vec<String>,
 }
 
@@ -27,14 +20,12 @@ impl HarnessContext {
     }
 }
 
-/// A tool call as the model emitted it. Borrowed so dispatch can't copy args.
 #[derive(Debug, Clone)]
 pub struct ToolCall<'a> {
     pub name: &'a str,
     pub args: &'a Value,
 }
 
-/// Dispatch outcome; `allowed == false` means a guard refused and `output` holds nothing sensitive.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct ToolOutcome {
     pub allowed: bool,
@@ -60,21 +51,17 @@ impl ToolOutcome {
     }
 }
 
-/// A plugin owns one or more tool names and handles their calls.
 pub trait ToolPlugin: Send + Sync {
-    /// Names this plugin claims; registration is first-wins, so a later plugin cannot shadow a name.
     fn tool_names(&self) -> Vec<String>;
 
-    /// Handle a call; only invoked for names this plugin registered, so `call.name` is guaranteed valid.
     fn handle(&self, call: ToolCall<'_>, ctx: &HarnessContext) -> anyhow::Result<ToolOutcome>;
 }
 
-/// Tool registry + dispatcher.
 #[derive(Default)]
 pub struct Harness {
     ctx: Option<HarnessContext>,
     tools: HashMap<String, Arc<dyn ToolPlugin>>,
-    /// Names claimed by an already-registered plugin, so tests can distinguish shadowing refused from never registered.
+
     shadowed: Vec<String>,
 }
 
@@ -90,7 +77,6 @@ impl Harness {
         self.ctx.as_ref()
     }
 
-    /// Register a plugin; first registration wins, later claims are recorded in `shadowed()` and dropped.
     pub fn register_tool(&mut self, plugin: Arc<dyn ToolPlugin>) {
         for name in plugin.tool_names() {
             if self.tools.contains_key(&name) {
@@ -115,7 +101,6 @@ impl Harness {
         v
     }
 
-    /// Dispatch a call; unknown tool => denied (fail closed), plugin error => denied, `allowed: false` passes through.
     pub fn dispatch(&self, call: ToolCall<'_>) -> ToolOutcome {
         let Some(ctx) = &self.ctx else {
             return ToolOutcome::denied("harness has no context");
@@ -130,8 +115,6 @@ impl Harness {
     }
 }
 
-/// Resolve `raw` against the workspace root, refusing anything outside it. Handles absolute
-/// paths, `..` traversal (lexical, for not-yet-existing paths), and symlinks (via `canonicalize`).
 pub fn resolve_in_workspace(ctx: &HarnessContext, raw: &str) -> Result<std::path::PathBuf, String> {
     use std::path::{Component, Path, PathBuf};
 
@@ -145,7 +128,6 @@ pub fn resolve_in_workspace(ctx: &HarnessContext, raw: &str) -> Result<std::path
         ctx.workspace.join(p)
     };
 
-    // Lexical normalize (catches `..` in not-yet-existing paths).
     let mut stack: Vec<Component> = Vec::new();
     for c in joined.components() {
         match c {
@@ -175,7 +157,6 @@ pub fn resolve_in_workspace(ctx: &HarnessContext, raw: &str) -> Result<std::path
         return Err(format!("path escapes workspace: {}", lexical.display()));
     }
 
-    // If the path exists, canonicalize and re-check — this catches a symlink inside the workspace pointing outside.
     if let Ok(canon) = lexical.canonicalize() {
         if !inside(&canon) {
             return Err(format!("symlink escape: {}", canon.display()));
