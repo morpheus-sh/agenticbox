@@ -1,19 +1,13 @@
 //! Spike: semantic scorer integration for `policy-engine`.
 //!
-//! Mirrors the cua-s1 "System One" contract (see cua-ai/cua-s1-forms): a
-//! context plus typed options scored in one pass, returning one probability
-//! per option. The guard uses it ONLY as a confidence-gated tiebreaker for
-//! decisions the static rules cannot resolve; it never overrides an explicit
-//! static Allow/Deny.
+//! Mirrors the cua-s1 "System One" contract (see cua-ai/cua-s1-forms): a context plus typed
+//! options scored in one pass, returning one probability per option. The guard uses it ONLY as
+//! a confidence-gated tiebreaker for decisions the static rules cannot resolve; it never
+//! overrides an explicit static Allow/Deny.
 //!
-//! Spike scope (per kanban item 3b):
-//! 1. `SemanticScorer` trait — in-process contract
-//! 2. `ThresholdGate` — p >= high => argmax, p in dead zone => Abstain
-//! 3. `MockScorer` + `FlakyScorer` for tests; HTTP/ONNX backends are future work
-//! 4. Guard integration: `decide()` resolves static-then-semantic-then-abstain
-//!
-//! Deliberately NOT in this spike: model weights, ONNX runtime dep, training
-//! tooling, HTTP client. Ship-size budget stays untouched.
+//! Scope (kanban 3b): `SemanticScorer` trait, `ThresholdGate` (p >= high => argmax, dead zone
+//! => Abstain), Mock/Flaky scorers for tests, guard integration. Deliberately NOT included:
+//! model weights, ONNX runtime dep, training tooling, HTTP client.
 
 use serde::{Deserialize, Serialize};
 
@@ -46,10 +40,8 @@ pub enum ScorerError {
     Malformed(String),
 }
 
-/// System-One scoring contract: context + N options -> N probabilities.
-///
-/// Implementations: MockScorer (tests), future OnnxScorer (embedded weights),
-/// future HttpScorer (operator-run sidecar for larger models).
+/// System-One scoring contract: context + N options -> N probabilities. Implementations:
+/// MockScorer (tests), future OnnxScorer (embedded weights) / HttpScorer (operator-run sidecar).
 pub trait SemanticScorer: Send + Sync {
     fn score(&self, context: &str, options: &[&str]) -> Result<SemanticVerdict, ScorerError>;
 
@@ -57,10 +49,8 @@ pub trait SemanticScorer: Send + Sync {
     fn revision(&self) -> &str;
 }
 
-/// Confidence gate calibrated on labeled cases (see kanban 3b: the >=0.9
-/// bucket measured ~98% precision on adversarial probes; 0.6-0.8 measured
-/// ~33-42% and is treated as a dead zone). These thresholds are defaults,
-/// not guarantees — operators must re-calibrate per scorer and per domain.
+/// Confidence gate calibrated on labeled cases (the >=0.9 bucket measured ~98% precision on
+/// adversarial probes; 0.6-0.8 is a dead zone). Defaults, not guarantees — re-calibrate per scorer.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ThresholdGate {
     /// p >= high_confidence => accept argmax.
@@ -106,12 +96,9 @@ impl ThresholdGate {
     }
 }
 
-// ---------------------------------------------------------------------------
 // Test backends
-// ---------------------------------------------------------------------------
 
-/// Deterministic scorer for tests: hashes (context, option) pairs to scores.
-/// Semantic-free by design — exercises gating/plumbing, never "understands".
+/// Deterministic test scorer: hashes (context, option) pairs — semantic-free, exercises gating only.
 pub struct MockScorer;
 
 impl SemanticScorer for MockScorer {

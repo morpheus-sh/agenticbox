@@ -22,10 +22,8 @@ impl FsGuard {
 
     pub fn resolve(&self, path: &str) -> Result<PathBuf, FsGuardError> {
         let raw = Path::new(path);
-        // Relative paths are anchored at the first allowed root. Normalize the
-        // join *lexically first* so `root.join("../etc/passwd")` collapses to
-        // `/etc/passwd` before any canonicalization runs (the join alone still
-        // starts with the root and would pass the prefix check).
+        // Relative paths are anchored at the first allowed root. Normalize the join *lexically
+        // first* so `root.join("../etc/passwd")` collapses before canonicalization (the join alone passes the prefix check).
         let candidate = if raw.is_absolute() {
             normalize(raw)
         } else if let Some(root) = self.allowed_roots.first() {
@@ -35,18 +33,14 @@ impl FsGuard {
             return Err(FsGuardError::Escaped(path.to_string()));
         };
 
-        // Resolve symlinks / `..` so they cannot escape the allowed roots.
-        // For paths that do not exist yet (e.g. a file about to be created) we
-        // canonicalize the nearest existing ancestor and re-join the remaining
-        // segments, so a symlinked parent pointing outside the root cannot be
-        // bypassed by naming a not-yet-existing child.
+        // Resolve symlinks / `..` so they cannot escape the allowed roots. For paths that do not
+        // exist yet, canonicalize the nearest existing ancestor and re-join the rest, so a symlinked
+        // parent cannot be bypassed by naming a not-yet-existing child.
         let resolved = canonicalize_or_ancestor(&candidate);
 
         for root in &self.allowed_roots {
-            // Canonicalize the root the same way as the candidate: if the root
-            // itself does not exist yet, use the nearest existing ancestor's
-            // canonical form plus the missing tail, so a not-yet-created root
-            // (e.g. a scratch dir) still matches a resolved path under it.
+            // Canonicalize the root the same way as the candidate: if the root does not exist yet,
+            // use the nearest existing ancestor's canonical form plus the missing tail.
             let root = canonicalize_or_ancestor(root);
             if resolved.starts_with(&root) {
                 return Ok(resolved);
@@ -57,9 +51,8 @@ impl FsGuard {
     }
 }
 
-/// Resolve a path that may not exist yet: canonicalize the nearest existing
-/// ancestor (following symlinks) and re-join the remaining, still-missing
-/// segments. Falls back to lexical normalization only when no ancestor exists.
+/// Resolve a path that may not exist yet: canonicalize the nearest existing ancestor (following
+/// symlinks) and re-join the remaining segments; lexical normalization only when no ancestor exists.
 fn canonicalize_or_ancestor(path: &Path) -> PathBuf {
     if let Ok(canon) = path.canonicalize() {
         return canon;
@@ -73,10 +66,8 @@ fn canonicalize_or_ancestor(path: &Path) -> PathBuf {
         ancestor = parent;
         if let Ok(canon) = ancestor.canonicalize() {
             let mut out = canon;
-            // Walk the missing tail in order and normalize as we go, so a
-            // `..` in the tail cancels against the canonical ancestor instead
-            // of being pushed blindly onto it (which would defeat traversal
-            // checks when the tail contains a parent reference).
+            // Walk the missing tail in order and normalize as we go, so a `..` in the tail cancels
+            // against the canonical ancestor instead of being pushed blindly onto it.
             for seg in tail.iter().rev() {
                 if seg == ".." {
                     out.pop();
@@ -84,9 +75,8 @@ fn canonicalize_or_ancestor(path: &Path) -> PathBuf {
                     out.push(seg);
                 }
             }
-            // The tail walk above handles `..` against the canonical ancestor,
-            // but the joined result must be re-normalized too: `//` style
-            // duplicates and any `..` that survives are collapsed here.
+            // The tail walk handles `..` against the canonical ancestor, but the joined result must
+            // be re-normalized too: `//` duplicates and surviving `..` are collapsed here.
             return normalize(&out);
         }
         if parent.as_os_str().is_empty() {
@@ -96,8 +86,7 @@ fn canonicalize_or_ancestor(path: &Path) -> PathBuf {
     normalize(path)
 }
 
-/// Lexically normalize `.` / `..` components without touching the filesystem,
-/// so traversal via `..` is caught even when the path does not exist yet.
+/// Lexically normalize `.` / `..` components without touching the filesystem, so traversal is caught even for non-existent paths.
 fn normalize(path: &Path) -> PathBuf {
     let mut stack: Vec<std::path::Component> = Vec::new();
     for component in path.components() {
@@ -121,9 +110,8 @@ fn normalize(path: &Path) -> PathBuf {
 mod tests {
     use super::*;
 
-    // Platform-aware paths: on Windows, forward-slash paths like /etc/passwd
-    // are NOT truly absolute (no drive prefix), so they fall through to the
-    // relative-path branch. Use real absolute paths for each platform.
+    // Platform-aware paths: on Windows, forward-slash paths like /etc/passwd are NOT truly absolute
+    // (no drive prefix), so they fall through to the relative branch. Use real absolute paths per platform.
 
     #[cfg(windows)]
     fn workspace() -> PathBuf {
@@ -179,8 +167,6 @@ mod tests {
         FsGuard::new(vec![workspace(), tmp_agent()])
     }
 
-    // ── Allowed paths ──────────────────────────────────────
-
     #[test]
     fn resolve_absolute_path_within_root() {
         let g = guard();
@@ -204,8 +190,6 @@ mod tests {
         let ws = workspace();
         assert!(g.resolve(ws.to_str().unwrap()).is_ok());
     }
-
-    // ── Blocked paths (escape attempts) ────────────────────
 
     #[test]
     fn block_path_outside_all_roots() {
@@ -233,10 +217,8 @@ mod tests {
     #[test]
     fn block_path_traversal_attempt() {
         let g = guard();
-        // Escape via `..` must be blocked even for paths that do not exist.
-        // Two shapes, both platform-agnostic:
-        //   * absolute: `<root>/../etc/passwd`
-        //   * relative: `../etc/passwd`
+        // Escape via `..` must be blocked even for paths that do not exist — two shapes:
+        // absolute `<root>/../etc/passwd` and relative `../etc/passwd`.
         let ws = workspace();
         let traversal = format!("{}/../etc/passwd", ws.display());
         assert!(
@@ -252,13 +234,10 @@ mod tests {
     #[test]
     fn block_system_path() {
         let g = guard();
-        // Use a path that is genuinely absolute on the current platform
         let ws = workspace();
         let sys_path = ws.with_file_name("procsys"); // sibling of workspace, outside roots
         assert!(g.resolve(sys_path.to_str().unwrap()).is_err());
     }
-
-    // ── Relative paths ─────────────────────────────────────
 
     #[test]
     fn resolve_relative_path_against_first_root() {
@@ -266,13 +245,10 @@ mod tests {
         let result = g.resolve("src/main.rs");
         assert!(result.is_ok());
         let resolved = result.unwrap();
-        // The resolved path is canonical (on Windows it carries the `\\?\`
-        // verbatim prefix), so compare against the canonicalized root.
+        // The resolved path is canonical (on Windows it carries the `\\?\` verbatim prefix), so compare against the canonicalized root.
         let ws = canonicalize_or_ancestor(&workspace());
         assert!(resolved.starts_with(&ws));
     }
-
-    // ── Edge cases ─────────────────────────────────────────
 
     #[test]
     fn empty_roots_block_absolute() {
@@ -301,8 +277,6 @@ mod tests {
         assert!(g.resolve(outside_root()).is_err());
     }
 
-    // ── Symlinked parent escape (audit #2) ─────────────────
-
     #[cfg(unix)]
     #[test]
     fn symlinked_parent_cannot_escape_with_new_child() {
@@ -316,8 +290,7 @@ mod tests {
         std::os::unix::fs::symlink(&outside, root.join("link")).unwrap();
 
         let g = FsGuard::new(vec![root.clone()]);
-        // Target does not exist yet: canonicalize() fails, so the guard must
-        // still follow the existing symlinked parent and refuse.
+        // Target does not exist yet: canonicalize() fails, so the guard must still follow the existing symlinked parent and refuse.
         let target = root.join("link").join("newfile.txt");
         let result = g.resolve(target.to_str().unwrap());
         assert!(
@@ -353,8 +326,7 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn nested_missing_segments_below_existing_symlink_are_refused() {
-        // Windows: creating a directory symlink needs SeCreateSymbolicLinkPrivilege
-        // (admin or Developer Mode). Skip when the OS refuses, don't fail.
+        // Windows: creating a directory symlink needs SeCreateSymbolicLinkPrivilege (admin or Developer Mode). Skip when refused.
         let base = std::env::temp_dir().join(format!("fsg-nest-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&base);
         let root = base.join("root");

@@ -1,14 +1,10 @@
 //! Container runtime detection and connection abstraction.
 //!
-//! AgenticBox supports any OCI-compatible runtime that exposes a Docker Engine
-//! API-compatible endpoint. Today that means Docker and Podman; the `bollard`
-//! client speaks both because Podman implements the same REST API.
-//!
-//! The abstraction here is intentionally thin: a [`ContainerRuntime`] enum,
-//! socket detection logic, and a single connect entry point. There is no trait
-//! hierarchy — both runtimes use the same bollard client, just pointing at
-//! different sockets. A trait becomes warranted only when a *fundamentally
-//! different* runtime (containerd gRPC, WASM) is added.
+//! AgenticBox supports any OCI-compatible runtime exposing a Docker Engine API-compatible
+//! endpoint — today Docker and Podman; bollard speaks both. The abstraction is intentionally
+//! thin: a [`ContainerRuntime`] enum, socket detection, one connect entry point. No trait
+//! hierarchy — both runtimes use the same bollard client, different sockets. A trait becomes
+//! warranted only for a fundamentally different runtime (containerd gRPC, WASM).
 
 #[cfg(unix)]
 use std::path::PathBuf;
@@ -31,9 +27,7 @@ impl ContainerRuntime {
         }
     }
 
-    /// Standard socket locations for this runtime on Unix-like systems.
-    ///
-    /// Ordered by preference — the first existing socket wins during detection.
+    /// Standard socket locations for this runtime on Unix-like systems. Ordered by preference — the first existing socket wins during detection.
     #[cfg(unix)]
     fn unix_socket_candidates(&self) -> Vec<PathBuf> {
         match self {
@@ -53,8 +47,7 @@ impl ContainerRuntime {
                     // Rootful Podman system socket.
                     PathBuf::from("/run/podman/podman.sock"),
                 ];
-                // Rootless Podman: $XDG_RUNTIME_DIR is set by systemd to
-                // /run/user/$UID, so this covers the common case.
+                // Rootless Podman: $XDG_RUNTIME_DIR is set by systemd to /run/user/$UID, so this covers the common case.
                 if let Ok(xdg) = std::env::var("XDG_RUNTIME_DIR") {
                     sockets.push(PathBuf::from(xdg).join("podman/podman.sock"));
                 }
@@ -74,18 +67,12 @@ impl ContainerRuntime {
 
     /// Probe the system for an available container runtime (Unix).
     ///
-    /// Detection order:
-    /// 1. `AGENTICBOX_CONTAINER_SOCKET` env var (explicit override)
-    /// 2. `DOCKER_HOST` env var (standard Docker convention, bollard handles it)
-    /// 3. Probe known Docker socket paths
-    /// 4. Probe known Podman socket paths
-    ///
-    /// Returns the runtime variant and the socket/endpoint path to connect to.
+    /// Detection order: `AGENTICBOX_CONTAINER_SOCKET` override, `DOCKER_HOST` (bollard handles it),
+    /// then known Docker socket paths, then Podman. Returns the runtime variant and socket path.
     #[cfg(unix)]
     pub fn detect() -> anyhow::Result<(Self, String)> {
         use std::path::Path;
 
-        // 1. Explicit override — highest priority.
         if let Ok(socket) = std::env::var("AGENTICBOX_CONTAINER_SOCKET") {
             let runtime = if socket.contains("podman") {
                 Self::Podman
@@ -100,9 +87,8 @@ impl ContainerRuntime {
             return Ok((runtime, socket));
         }
 
-        // 2. DOCKER_HOST — let bollard handle TCP/unix/named-pipe URLs.
-        //    Podman Machine often sets this, so we can't be sure which runtime
-        //    it is. Default to Docker; the user can override above.
+        // 2. DOCKER_HOST — let bollard handle TCP/unix/named-pipe URLs. Podman Machine often sets this,
+        // so default to Docker; the user can override via the env var above.
         if let Ok(host) = std::env::var("DOCKER_HOST") {
             tracing::info!("Runtime via DOCKER_HOST env var (assuming Docker)");
             return Ok((Self::Docker, host));
@@ -123,7 +109,6 @@ impl ContainerRuntime {
             }
         }
 
-        // Nothing found — build a helpful error.
         let all_sockets: Vec<String> = [Self::Docker, Self::Podman]
             .iter()
             .flat_map(|r| r.describe_candidate_sockets())
@@ -143,13 +128,10 @@ impl ContainerRuntime {
 
     /// Probe the system for an available container runtime (non-Unix).
     ///
-    /// On Windows/macOS, bollard's `connect_with_local_defaults()` handles
-    /// Docker Desktop's named pipe / socket automatically. Podman Machine on
-    /// Windows exposes a Docker-compatible API that the user points at via
-    /// `DOCKER_HOST` or `AGENTICBOX_CONTAINER_SOCKET`.
+    /// On Windows/macOS, bollard's `connect_with_local_defaults()` handles Docker Desktop automatically;
+    /// Podman Machine on Windows is pointed at via `DOCKER_HOST` or `AGENTICBOX_CONTAINER_SOCKET`.
     #[cfg(not(unix))]
     pub fn detect() -> anyhow::Result<(Self, String)> {
-        // Explicit override.
         if let Ok(socket) = std::env::var("AGENTICBOX_CONTAINER_SOCKET") {
             let runtime = if socket.contains("podman") {
                 Self::Podman
@@ -164,7 +146,6 @@ impl ContainerRuntime {
             return Ok((Self::Docker, host));
         }
 
-        // Assume Docker Desktop is available — bollard handles the connection.
         Ok((Self::Docker, String::from("default")))
     }
 }

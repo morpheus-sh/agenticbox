@@ -128,8 +128,6 @@ impl SessionManager {
         Ok(())
     }
 
-    // ── Identity lookup ────────────────────────────────────
-
     /// Get an agent identity by name.
     pub async fn get_identity_by_name(
         &self,
@@ -142,8 +140,6 @@ impl SessionManager {
         Ok(row.map(Into::into))
     }
 }
-
-// ── Row structs for sqlx ─────────────────────────────────
 
 #[derive(sqlx::FromRow)]
 struct SessionRow {
