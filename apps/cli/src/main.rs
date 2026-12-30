@@ -2377,6 +2377,10 @@ fn cmd_run_named_agent(
         fs_mode: fs,
         network_mode: network_mode.to_string(),
         env,
+        workspace_mounts: resolve_workspace_mounts(
+            &agents_dir().join(&manifest.name),
+            &manifest.workspace.files,
+        ),
     };
 
     let exit_code = run_harness_sandbox(&spec)?;
@@ -3029,6 +3033,168 @@ struct HarnessSpec {
     fs_mode: String,
     network_mode: String,
     env: HashMap<String, String>,
+    /// Manifest `[workspace.files]` entries: (absolute host source, container
+    /// target). Built by `resolve_workspace_mounts` — see its doc comment.
+    workspace_mounts: Vec<(String, String)>,
+}
+
+/// Stage the `/workspace` bind on the host and return its path.
+///
+/// Returns the path the container should bind at `/workspace`. When the
+/// manifest has no workspace files (or resolution produced none) this is just
+/// the caller's CWD, preserving the historical `cwd → /workspace` behaviour.
+/// Otherwise it is a fresh staging directory under the OS temp dir containing
+/// a copy of every resolved workspace file at its `dest` name.
+///
+/// Why not bind each file at `/workspace/<dest>` directly: the container
+/// rootfs is read-only, and the `/workspace` parent is itself a bind mount.
+/// runc cannot create the nested mount point inside a read-only parent, so
+/// container start fails with `make mountpoint ... read-only file system`
+/// (verified on Docker Desktop 29.5.3 / runc, 2026-12-30). Staging collapses
+/// the workspace to a single bind whose contents are already in place.
+///
+/// The caller owns the directory and should call [`workspace_stage_cleanup`],
+/// including on early error returns — see [`WorkspaceStage`].
+fn stage_workspace_dir(
+    base: &std::path::Path,
+    mounts: &[(String, String)],
+) -> Result<std::path::PathBuf> {
+    if mounts.is_empty() {
+        return Ok(base.to_path_buf());
+    }
+    let stage = std::env::temp_dir().join(format!("agenticbox-ws-{}", Uuid::new_v4()));
+    std::fs::create_dir_all(&stage)
+        .with_context(|| format!("create workspace staging dir {}", stage.display()))?;
+    for (src, target) in mounts {
+        // `target` is `/workspace/<dest>` and was validated by
+        // `valid_workspace_dest` to be exactly one plain filename.
+        let dest = target.strip_prefix("/workspace/").unwrap_or(target);
+        let dst = stage.join(dest);
+        if let Err(e) = std::fs::copy(src, &dst) {
+            let _ = std::fs::remove_dir_all(&stage);
+            anyhow::bail!("stage workspace file {}: {}", src, e);
+        }
+    }
+    Ok(stage)
+}
+
+/// Remove the staging directory created by [`stage_workspace_dir`], if any.
+/// A no-op when `base` is the caller's original directory.
+fn workspace_stage_cleanup(base: &std::path::Path, stage: &std::path::Path) {
+    if stage != base {
+        let _ = std::fs::remove_dir_all(stage);
+    }
+}
+
+/// Owns the staging directory created by [`stage_workspace_dir`] and removes
+/// it on drop, so early `?` returns after staging cannot leak temp dirs.
+struct WorkspaceStage {
+    base: std::path::PathBuf,
+    path: std::path::PathBuf,
+}
+
+impl WorkspaceStage {
+    fn new(base: &std::path::Path, mounts: &[(String, String)]) -> Result<Self> {
+        let path = stage_workspace_dir(base, mounts)?;
+        Ok(Self {
+            base: base.to_path_buf(),
+            path,
+        })
+    }
+
+    /// The path the container binds at `/workspace`.
+    fn path(&self) -> &std::path::Path {
+        &self.path
+    }
+}
+
+impl Drop for WorkspaceStage {
+    fn drop(&mut self) {
+        workspace_stage_cleanup(&self.base, &self.path);
+    }
+}
+
+/// Resolve manifest `[workspace.files]` entries into read-only container
+/// mounts for the named-agent sandbox.
+///
+/// `source` is relative to the agent's directory (`~/.agenticbox/agents/<name>`) —
+/// the same base path the dry-run and the staged-files path use — so it is
+/// resolved here rather than against the process CWD. A source that is absolute
+/// or escapes the agent directory (`..`) is refused: this is the only place a
+/// manifest string becomes a host path, and a manifest that names
+/// `/etc/shadow` must not mount it.
+///
+/// `dest` is a *filename* in the workspace, not a container path. It is mounted
+/// at `/workspace/<dest>` after validation: one plain path component, no
+/// separator, no `.`/`..`. Anything else is reported and skipped — a manifest
+/// typo should not silently produce an empty sandbox, but it also must not be
+/// able to write outside `/workspace` or replace the workspace itself.
+fn resolve_workspace_mounts(
+    agent_dir: &std::path::Path,
+    files: &[AgentWorkspaceFile],
+) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    for f in files {
+        let src = agent_dir.join(&f.source);
+        let src_abs = match src.canonicalize() {
+            Ok(p) => p,
+            Err(_) => {
+                eprintln!(
+                    "  {}  workspace file missing, not mounted: {}",
+                    console::style("⚠").yellow(),
+                    src.display()
+                );
+                continue;
+            }
+        };
+        let agent_abs = match agent_dir.canonicalize() {
+            Ok(p) => p,
+            Err(_) => {
+                eprintln!(
+                    "  {}  agent directory unreadable, workspace files not mounted: {}",
+                    console::style("⚠").yellow(),
+                    agent_dir.display()
+                );
+                break;
+            }
+        };
+        // `canonicalize` follows symlinks, so this catches a manifest source
+        // (or a symlink under the agent dir) pointing outside the agent.
+        if !src_abs.starts_with(&agent_abs) {
+            eprintln!(
+                "  {}  workspace file escapes the agent directory, not mounted: {}",
+                console::style("⚠").yellow(),
+                src.display()
+            );
+            continue;
+        }
+        if !valid_workspace_dest(&f.dest) {
+            eprintln!(
+                "  {}  invalid workspace dest, not mounted: {:?}",
+                console::style("⚠").yellow(),
+                f.dest
+            );
+            continue;
+        }
+        out.push((
+            src_abs.to_string_lossy().to_string(),
+            format!("/workspace/{}", f.dest),
+        ));
+    }
+    out
+}
+
+/// A `dest` must be exactly one ordinary path component: non-empty, not `.` or
+/// `..`, and containing no `/` or `\` (Windows manifests are written with
+/// either separator). Also rejects NUL and control characters so the value can
+/// never be reinterpreted as a mount option.
+fn valid_workspace_dest(dest: &str) -> bool {
+    if dest.is_empty() || dest == "." || dest == ".." {
+        return false;
+    }
+    !dest
+        .chars()
+        .any(|c| c == '/' || c == '\\' || c == '\0' || c.is_control())
 }
 
 fn run_harness_sandbox(spec: &HarnessSpec) -> Result<i64> {
@@ -3060,11 +3226,24 @@ fn run_harness_sandbox(spec: &HarnessSpec) -> Result<i64> {
         }
 
         let cwd = std::env::current_dir()?;
+        // Manifest `[workspace.files]` are staged into a single host directory
+        // and bound at /workspace. Binding each file at /workspace/<dest>
+        // directly fails on a read-only rootfs: runc cannot create a nested
+        // mount point inside the /workspace bind. No workspace bind
+        // (fs_mode = none) means no staged files either.
+        let ws_mounts: &[(String, String)] = if spec.fs_mode == "none" {
+            &[]
+        } else {
+            &spec.workspace_mounts
+        };
+        // Stage BEFORE container creation so a failed create still drops
+        // `ws_stage` and removes the temp dir.
+        let ws_stage = WorkspaceStage::new(&cwd, ws_mounts)?;
         let mounts = if spec.fs_mode == "none" {
             vec![]
         } else {
             vec![sandbox_core::SandboxMount {
-                source: cwd.to_string_lossy().to_string(),
+                source: ws_stage.path().to_string_lossy().to_string(),
                 target: "/workspace".into(),
                 read_only: spec.fs_mode == "readonly",
             }]
@@ -5496,5 +5675,142 @@ mod model_manifest_tests {
             "error should mention checksum mismatch: {}",
             err_msg
         );
+    }
+}
+
+#[cfg(test)]
+mod workspace_mount_tests {
+    use super::*;
+    use std::fs;
+    use tempfile::TempDir;
+
+    fn file(source: &str, dest: &str) -> AgentWorkspaceFile {
+        AgentWorkspaceFile {
+            source: source.to_string(),
+            dest: dest.to_string(),
+        }
+    }
+
+    #[test]
+    fn stage_workspace_copies_files_into_one_dir() {
+        let base = TempDir::new().unwrap();
+        let src_dir = TempDir::new().unwrap();
+        let src = src_dir.path().join("incident.txt");
+        fs::write(&src, "evidence").unwrap();
+
+        let mounts = vec![(
+            src.to_string_lossy().to_string(),
+            "/workspace/incident.txt".to_string(),
+        )];
+        let stage = stage_workspace_dir(base.path(), &mounts).unwrap();
+
+        // A fresh dir, not the caller's cwd, with the file at its dest name.
+        assert_ne!(stage, base.path());
+        assert_eq!(
+            fs::read_to_string(stage.join("incident.txt")).unwrap(),
+            "evidence"
+        );
+        // ...and only the manifest files — the caller's cwd is not copied.
+        assert!(!stage.join("anything-else").exists());
+
+        workspace_stage_cleanup(base.path(), &stage);
+        assert!(!stage.exists(), "staging dir must be removed on cleanup");
+    }
+
+    #[test]
+    fn stage_workspace_is_cwd_when_no_mounts() {
+        let base = TempDir::new().unwrap();
+        let stage = stage_workspace_dir(base.path(), &[]).unwrap();
+        assert_eq!(stage, base.path());
+        // Cleanup must not delete the caller's directory in that case.
+        workspace_stage_cleanup(base.path(), &stage);
+        assert!(base.path().exists());
+    }
+
+    #[test]
+    fn mounts_source_relative_to_agent_dir() {
+        let agent = TempDir::new().unwrap();
+        fs::create_dir(agent.path().join("samples")).unwrap();
+        let src = agent.path().join("samples").join("incident.txt");
+        fs::write(&src, "evidence").unwrap();
+
+        let got = resolve_workspace_mounts(
+            agent.path(),
+            &[file("samples/incident.txt", "incident.txt")],
+        );
+
+        assert_eq!(got.len(), 1);
+        assert_eq!(
+            got[0].0,
+            src.canonicalize().unwrap().to_string_lossy().to_string()
+        );
+        assert_eq!(got[0].1, "/workspace/incident.txt");
+    }
+
+    #[test]
+    fn missing_source_is_skipped_not_fatal() {
+        let agent = TempDir::new().unwrap();
+        let got = resolve_workspace_mounts(agent.path(), &[file("samples/nope.txt", "nope.txt")]);
+        assert!(got.is_empty());
+    }
+
+    #[test]
+    fn rejects_dest_traversal_and_separators() {
+        let agent = TempDir::new().unwrap();
+        let src = agent.path().join("a.txt");
+        fs::write(&src, "x").unwrap();
+        for bad in [
+            "",
+            ".",
+            "..",
+            "../escape.txt",
+            "sub/file.txt",
+            "sub\\file.txt",
+            "file\0.txt",
+            "/workspace",
+        ] {
+            let got = resolve_workspace_mounts(agent.path(), &[file("a.txt", bad)]);
+            assert!(got.is_empty(), "dest {:?} must be rejected", bad);
+        }
+        // ...and a plain filename is accepted.
+        let got = resolve_workspace_mounts(agent.path(), &[file("a.txt", "a.txt")]);
+        assert_eq!(got.len(), 1);
+    }
+
+    #[test]
+    fn rejects_source_escaping_the_agent_dir() {
+        let root = TempDir::new().unwrap();
+        let agent = root.path().join("agents").join("ops-sre");
+        fs::create_dir_all(agent.join("samples")).unwrap();
+        fs::write(root.path().join("outside.txt"), "secret").unwrap();
+
+        // relative traversal
+        let got = resolve_workspace_mounts(&agent, &[file("../../outside.txt", "outside.txt")]);
+        assert!(got.is_empty(), "relative traversal must be refused");
+
+        // absolute path
+        let abs = root.path().join("outside.txt");
+        let got = resolve_workspace_mounts(&agent, &[file(abs.to_str().unwrap(), "outside.txt")]);
+        assert!(got.is_empty(), "absolute source must be refused");
+
+        // symlink inside the agent dir pointing outside must also be refused,
+        // because the check runs on the canonicalized path. Creating a symlink
+        // on Windows needs SeCreateSymbolicLinkPrivilege (Developer Mode or an
+        // elevated shell); skip that leg where the OS refuses, but never pass
+        // silently — the relative/absolute legs above already ran.
+        let link = agent.join("samples").join("link.txt");
+        #[cfg(windows)]
+        let linked =
+            std::os::windows::fs::symlink_file(root.path().join("outside.txt"), &link).is_ok();
+        #[cfg(unix)]
+        let linked = std::os::unix::fs::symlink(root.path().join("outside.txt"), &link).is_ok();
+        assert!(linked || cfg!(windows), "symlink creation failed on unix");
+        if linked {
+            let got = resolve_workspace_mounts(&agent, &[file("samples/link.txt", "link.txt")]);
+            assert!(
+                got.is_empty(),
+                "symlink escaping the agent dir must be refused"
+            );
+        }
     }
 }
