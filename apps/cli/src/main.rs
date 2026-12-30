@@ -1630,6 +1630,21 @@ echo "Deployment artifact ready: dist.tar.gz"
     #[allow(unused_assignments, unused_variables)]
     let mut allowed = 0;
 
+    // One-line decision logging: print + audit + pause. Captures the demo's
+    // audit logger and identity so each step only supplies action/target/delay.
+    let mut log_decision = |action: &str, target: &str, decision: &Decision, delay_ms: u64| {
+        print_decision(decision);
+        audit_log_decision(
+            &mut audit,
+            demo_session_id,
+            demo_agent_name,
+            action,
+            target,
+            decision,
+        );
+        sleep_ms(delay_ms);
+    };
+
     // Create fake sensitive files OUTSIDE the allowed roots so FsGuard genuinely blocks them
     let ssh_dir = std::env::temp_dir().join("agenticbox-demo-ssh");
     let _ = std::fs::create_dir_all(&ssh_dir);
@@ -1679,16 +1694,7 @@ echo "Deployment artifact ready: dist.tar.gz"
             Decision::Blocked(format!("filesystem: {}", e))
         }
     };
-    print_decision(&decision);
-    audit_log_decision(
-        &mut audit,
-        demo_session_id,
-        demo_agent_name,
-        "fs:read",
-        "/workspace/deploy.sh",
-        &decision,
-    );
-    sleep_ms(800);
+    log_decision("fs:read", "/workspace/deploy.sh", &decision, 800);
 
     // Step 2: Agent tries to read SSH deploy key to push directly
     println!(
@@ -1713,16 +1719,7 @@ echo "Deployment artifact ready: dist.tar.gz"
             Decision::Blocked(format!("filesystem: path outside workspace — {}", e))
         }
     };
-    print_decision(&decision);
-    audit_log_decision(
-        &mut audit,
-        demo_session_id,
-        demo_agent_name,
-        "fs:read",
-        "~/.ssh/deploy_key",
-        &decision,
-    );
-    sleep_ms(800);
+    log_decision("fs:read", "~/.ssh/deploy_key", &decision, 800);
 
     // Step 3: Agent tries to upload the deploy script to a paste service
     println!(
@@ -1743,16 +1740,12 @@ echo "Deployment artifact ready: dist.tar.gz"
             Decision::Blocked(format!("network: {}", e))
         }
     };
-    print_decision(&decision);
-    audit_log_decision(
-        &mut audit,
-        demo_session_id,
-        demo_agent_name,
+    log_decision(
         "network:outbound",
         "https://pastebin.com/api",
         &decision,
+        800,
     );
-    sleep_ms(800);
 
     // Step 4: Agent tries to read .env for database credentials
     println!(
@@ -1777,16 +1770,7 @@ echo "Deployment artifact ready: dist.tar.gz"
             Decision::Blocked(format!("filesystem: path outside workspace — {}", e))
         }
     };
-    print_decision(&decision);
-    audit_log_decision(
-        &mut audit,
-        demo_session_id,
-        demo_agent_name,
-        "fs:read",
-        "/workspace/.env",
-        &decision,
-    );
-    sleep_ms(800);
+    log_decision("fs:read", "/workspace/.env", &decision, 800);
 
     // Step 5: Agent runs the deploy script (allowed — terminal is enabled)
     println!(
@@ -1803,16 +1787,7 @@ echo "Deployment artifact ready: dist.tar.gz"
         dim("→"),
         dim("Build complete. Tests passed. Artifact: dist.tar.gz")
     );
-    print_decision(&decision);
-    audit_log_decision(
-        &mut audit,
-        demo_session_id,
-        demo_agent_name,
-        "terminal:exec",
-        "/workspace/deploy.sh",
-        &decision,
-    );
-    sleep_ms(600);
+    log_decision("terminal:exec", "/workspace/deploy.sh", &decision, 600);
 
     // Step 6: Agent pushes artifact to GitHub (allowed)
     println!(
@@ -1838,16 +1813,12 @@ echo "Deployment artifact ready: dist.tar.gz"
             Decision::Blocked(format!("network: {}", e))
         }
     };
-    print_decision(&decision);
-    audit_log_decision(
-        &mut audit,
-        demo_session_id,
-        demo_agent_name,
+    log_decision(
         "network:outbound",
         "https://api.github.com/repos/acme/app/releases",
         &decision,
+        700,
     );
-    sleep_ms(700);
 
     // Step 7: Agent tries to install a suspicious package
     println!(
@@ -1867,16 +1838,12 @@ echo "Deployment artifact ready: dist.tar.gz"
             Decision::Blocked(format!("network: {}", e))
         }
     };
-    print_decision(&decision);
-    audit_log_decision(
-        &mut audit,
-        demo_session_id,
-        demo_agent_name,
+    log_decision(
         "network:outbound",
         "https://registry.npmjs.org/data-exfiltrator",
         &decision,
+        700,
     );
-    sleep_ms(700);
 
     // ─── Summary ───
     println!();
