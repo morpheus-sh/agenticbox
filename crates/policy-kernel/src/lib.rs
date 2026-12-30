@@ -1,38 +1,26 @@
 //! # policy-kernel — the provable core of the AgenticBox policy decision
 //!
-//! This crate is the decision function of `policy-engine`, with every
-//! unprovable thing removed:
+//! The decision function of `policy-engine` with every unprovable thing removed:
+//! `#![no_std]`, zero dependencies, `#![forbid(unsafe_code)]`, and total functions (no
+//! unwrap, no out-of-bounds indexing, no overflowing arithmetic). Everything remaining is
+//! a pure function over enums, booleans, and borrowed slices — the shape Rust verification
+//! tools model directly. The `policy-engine` adapter owns the impure world (serde, tracing,
+//! rendering) and must be a *refinement*: it may add context, never change a verdict.
 //!
-//! * `#![no_std]` — no heap, no threads, no I/O, no panicking paths.
-//! * zero dependencies — nothing from `serde`, `tracing`, `thiserror`, `ureq`.
-//! * `#![forbid(unsafe_code)]` — no raw pointers, no FFI.
-//! * total functions — every input produces a verdict; there is no `unwrap`,
-//!   no indexing that can go out of bounds, and no arithmetic that can overflow.
+//! ## Stated invariants
 //!
-//! Everything that remains is a pure function over enums, booleans and borrowed
-//! string slices, i.e. inside the shape that Rust verification tools model
-//! directly (anneal profile v1/v2, Aeneas/Charon, Verus, Creusot).
+//! Informal here; formal versions + proof obligations (kani/creusot/Proven) in
+//! `docs/policy-kernel.md` and the `#[cfg(kani)]`/`#[cfg(creusot)]` modules below.
 //!
-//! The adapter in `policy-engine` owns the impure world: serde decoding,
-//! `tracing`, and turning [`Reason`] into user-facing strings. It must be a
-//! *refinement* - it may add context, never change a verdict.
-//!
-//! Stated invariants (see `docs/policy-kernel.md` for the formal versions):
-//!
-//! 1. **Totality** - `decide` never panics and always returns a verdict.
-//! 2. **Verdict discipline** - `Verdict::allow` implies `reason.is_none()`,
-//!    and `!allow` implies `reason.is_some()`.
-//! 3. **Deny monotonicity** - weakening a grant can never turn a deny into an
-//!    allow. (Ordering: `Deny < ReadOnly < ReadWrite`, `Offline < LocalhostOnly
-//!    < Allowlist < Full`, `false < true`.)
-//! 4. **Network containment** - an `allow` for `NetworkOutbound` under
-//!    `Network::Allowlist` implies the extracted host matches *some* entry of
-//!    that list, and the entry is non-empty.
-//! 5. **Loopback exactness** - `LocalhostOnly` allows iff the extracted host
-//!    is `localhost`, any `127.x.y.z`, or `::1` (bracketed or bare), matched
-//!    case-insensitively. Bracketed IPv6 literals match exactly only.
-//! 6. **Unknown-action denial** - an action string that does not parse is
-//!    denied, never defaulted to allow.
+//! 1. **Totality** — `decide` never panics and always returns a `KernelDecision`.
+//! 2. **Verdict discipline** — an `allow` implies no denial reason; a non-allow implies exactly one.
+//! 3. **Deny monotonicity** — weakening a grant can never turn a deny into an allow.
+//!    Ordering: `Deny < ReadOnly < ReadWrite`, `Offline < LocalhostOnly < Allowlist < Full`, `false < true`.
+//! 4. **Network containment** — an allow for `NetworkOutbound` under `Allowlist` implies
+//!    the extracted host matches some non-empty allowlist entry.
+//! 5. **Loopback exactness** — under `LocalhostOnly`, allow iff host is `localhost`, a
+//!    `127.x.y.z` literal, or `::1` (bracketed or bare), case-insensitive; bracketed IPv6 matches only exactly.
+//! 6. **Unknown-action denial** — an action string that does not parse is denied, never defaulted to allow.
 
 #![no_std]
 #![forbid(unsafe_code)]
@@ -107,8 +95,7 @@ pub struct Grants<'a> {
     pub network: Network<'a>,
 }
 
-/// Why a request was denied. One variant per denial site in the decision tree,
-/// so the adapter never invents a message and the proof never guesses a cause.
+/// Why a request was denied: one variant per denial site, so the adapter never invents a message.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Reason {
     TerminalNotGranted,
@@ -122,8 +109,7 @@ pub enum Reason {
 }
 
 impl Reason {
-    /// The exact user-facing message. Kept here so the wording is part of the
-    /// verified surface, not of the adapter.
+    /// The exact user-facing message: wording is part of the verified surface, not the adapter.
     pub fn message(&self) -> &'static str {
         match self {
             Reason::TerminalNotGranted => "Terminal access not granted",
@@ -166,11 +152,8 @@ impl Verdict {
     }
 }
 
-/// The whole decision function.
-///
-/// `resource` is only inspected for [`Action::NetworkOutbound`]; every other
-/// action ignores it, which is why the fs layer must *also* enforce path
-/// containment (`fs-guard`) rather than relying on this verdict.
+/// The whole decision function. `resource` is only inspected for `NetworkOutbound`;
+/// the fs layer must also enforce path containment.
 pub fn decide(action: Action, grants: &Grants<'_>, resource: &str) -> Verdict {
     match action {
         Action::TerminalExec => {
@@ -209,8 +192,7 @@ fn decide_network(network: &Network<'_>, resource: &str) -> Verdict {
             let mut matched = false;
             let mut i = 0;
             while i < entries.len() {
-                // `get` instead of `[]`: unreachable failure, but keeps the
-                // function panic-free by construction.
+                // `get` instead of `[]`: unreachable failure, but keeps the function panic-free by construction.
                 if let Some(entry) = entries.get(i) {
                     if host_matches(host, entry) {
                         matched = true;
@@ -235,12 +217,9 @@ fn decide_network(network: &Network<'_>, resource: &str) -> Verdict {
     }
 }
 
-/// Extract the host from a URL-like string, as a **slice of the input**: no
-/// allocation, no panic. The comparison site handles case-insensitive matching,
-/// so no lowercasing happens here.
-///
-/// Handles: `scheme://`, `user:pass@`, `:port`, bracketed IPv6 literals
-/// (`[::1]:8080` → `[::1]`, brackets kept), and paths/queries/fragments.
+/// Extract the host from a URL-like string as a **slice of the input**: no allocation, no
+/// panic; case-insensitive matching happens at the comparison site. Handles `scheme://`,
+/// `user:pass@`, `:port`, bracketed IPv6 (`[::1]:8080` → `[::1]`), and paths/queries.
 pub fn host_of(destination: &str) -> &str {
     let bytes = destination.as_bytes();
     let start = match find_sub(bytes, b"://") {
@@ -262,8 +241,7 @@ pub fn host_of(destination: &str) -> &str {
         None => authority,
     };
     let host = if authority.first() == Some(&b'[') {
-        // Bracketed IPv6 literal: keep everything up to and including `]`,
-        // dropping any `:port` that follows it.
+        // Bracketed IPv6 literal: keep up to and including `]`, dropping any `:port`.
         match first_of(authority, b"]") {
             Some(end) => authority.get(..=end).unwrap_or(authority),
             None => authority,
@@ -274,16 +252,12 @@ pub fn host_of(destination: &str) -> &str {
             None => authority,
         }
     };
-    // `host` is a sub-slice of a valid `str` cut at ASCII boundaries, so the
-    // conversion always succeeds; `unwrap_or_default` keeps the no-panic claim
-    // unconditional without an unreachable branch.
+    // `host` is a sub-slice of a valid `str` cut at ASCII boundaries, so conversion always succeeds.
     core::str::from_utf8(host).unwrap_or_default()
 }
 
-/// Is `host` a loopback host? Accepts `localhost` (any case), any
-/// `127.x.y.z` literal (all digits, up to three per octet), and the IPv6
-/// loopback literal `::1` in either bare or bracketed form (brackets may be
-/// present because `host_of` keeps them on IPv6 literals).
+/// Is `host` a loopback host? `localhost` (any case), any `127.x.y.z`, or `::1` bare or
+/// bracketed (host_of keeps brackets on IPv6 literals).
 pub fn is_loopback(host: &str) -> bool {
     if str_eq_ci(host, "localhost") {
         return true;
@@ -352,10 +326,8 @@ fn strip_brackets(host: &str) -> &str {
     }
 }
 
-/// Does `host` match `allowed`? Case-insensitive; `allowed` also covers its
-/// subdomains (`api.example.com` matches `example.com`), never the reverse.
-/// A bracketed IPv6 literal matches only exactly. A leading `*.` on an
-/// allowlist entry means "this domain and any subdomain".
+/// Does `host` match `allowed`? Case-insensitive; `allowed` also covers its subdomains, never the reverse.
+/// A bracketed IPv6 literal matches only exactly; a leading `*.` means "this domain and any subdomain".
 pub fn host_matches(host: &str, allowed: &str) -> bool {
     let allowed = trim_ascii_ws(allowed);
     if allowed.is_empty() {
@@ -398,15 +370,11 @@ fn strip_prefix_exact<'a>(s: &'a str, prefix: &str) -> Option<&'a str> {
     }
 }
 
-// ── primitives (no allocation, no panic) ────────────────────────────────
-
 fn str_eq(a: &str, b: &str) -> bool {
     a.len() == b.len() && a.as_bytes() == b.as_bytes()
 }
 
-/// ASCII case-insensitive equality. Non-ASCII bytes compare exactly, which is
-/// the right rule for hosts (IDN is punycode) and matches the historical
-/// behaviour for every ASCII input.
+// ASCII case-insensitive equality; non-ASCII bytes compare exactly (IDN is punycode).
 fn str_eq_ci(a: &str, b: &str) -> bool {
     a.len() == b.len() && eq_ci_bytes(a.as_bytes(), b.as_bytes())
 }

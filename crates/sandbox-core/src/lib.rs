@@ -28,8 +28,7 @@ pub struct SandboxConfig {
     /// Container user (`Config.user`). Defaults to `SANDBOX_USER` (non-root).
     #[serde(default)]
     pub user: Option<String>,
-    /// Request a GPU via the NVIDIA container runtime / CDI
-    /// (e.g. `nvidia.com/gpu=all`). None = no GPU device access at all.
+    /// Request a GPU via the NVIDIA container runtime / CDI (e.g. `nvidia.com/gpu=all`); None = no GPU.
     #[serde(default)]
     pub gpu: Option<String>,
 }
@@ -142,8 +141,7 @@ impl SandboxHandle {
         if let Some(msg) = wait_stream.next().await {
             match msg {
                 Ok(resp) => Ok(resp.status_code),
-                // bollard turns a non-zero exit into a wait error carrying the
-                // code; that is the container's exit status, not a failure.
+                // A non-zero exit surfaces as a wait error carrying the code; that is the exit status, not a failure.
                 Err(bollard::errors::Error::DockerContainerWaitError { code, .. }) => Ok(code),
                 Err(e) => Err(anyhow::anyhow!("Wait failed: {:?}", e)),
             }
@@ -152,14 +150,10 @@ impl SandboxHandle {
         }
     }
 
-    /// Exec into the container with an interactive stdin/stdout pipe.
+    /// Exec into the container with an interactive stdin/stdout pipe (ACP transport).
     ///
-    /// This is the ACP transport: the host can write to the agent's stdin
-    /// and read from its stdout. The `on_output` callback receives each
-    /// chunk of stdout/stderr as it arrives.
-    ///
-    /// The returned `ExecPipe` lets the caller write to the container's stdin.
-    /// Drop it to close the pipe.
+    /// `on_output` receives each stdout/stderr chunk; the returned `ExecPipe` writes to stdin —
+    /// drop it to close the pipe.
     pub async fn exec_interactive(
         &self,
         cmd: Vec<String>,
@@ -204,7 +198,6 @@ impl SandboxHandle {
                             _ => {}
                         }
                     }
-                    // Output stream ended — fetch exit code
                     let code = match client.inspect_exec(&exec_id).await {
                         Ok(insp) => insp.exit_code.unwrap_or(0),
                         Err(_) => -1,
@@ -223,8 +216,7 @@ impl SandboxHandle {
         }
     }
 
-    /// Run a command inside the container and return when it finishes.
-    /// Streams stdout/stderr to the callback. Non-interactive.
+    /// Run a command in the container, streaming stdout/stderr to the callback; non-interactive.
     pub async fn exec_and_wait(
         &self,
         cmd: Vec<String>,
@@ -289,8 +281,7 @@ pub enum ExecOutput {
     Stderr(String),
 }
 
-/// A writable pipe to the stdin of an exec'd process inside the container.
-/// The `exit` receiver resolves with the process exit code when it terminates.
+/// Writable stdin pipe for an exec'd process; the `exit` receiver resolves with the exit code.
 pub struct ExecPipe {
     input: std::pin::Pin<Box<dyn tokio::io::AsyncWrite + Send>>,
     pub exit: tokio::sync::oneshot::Receiver<i64>,
@@ -320,9 +311,7 @@ pub struct SandboxManager {
 
 impl SandboxManager {
     /// Create a `SandboxManager` by auto-detecting an available container runtime.
-    ///
-    /// Probes for Docker and Podman sockets in order of preference. See
-    /// [`ContainerRuntime::detect`] for detection order and environment overrides.
+    /// Probes Docker and Podman sockets; see [`ContainerRuntime::detect`].
     pub fn new() -> anyhow::Result<Self> {
         let (runtime, socket) = ContainerRuntime::detect()?;
         let client = Self::connect(&socket)?;
@@ -333,10 +322,7 @@ impl SandboxManager {
         })
     }
 
-    /// Create a `SandboxManager` connected to an explicit runtime + endpoint.
-    ///
-    /// Use this when the caller has already resolved the runtime (e.g. from
-    /// config) and does not want auto-detection.
+    /// Create a `SandboxManager` for an explicit runtime + endpoint (no auto-detection).
     pub fn with_runtime(
         runtime: ContainerRuntime,
         socket: impl Into<String>,
@@ -360,11 +346,8 @@ impl SandboxManager {
         &self.socket
     }
 
-    /// Construct a bollard client for the given endpoint.
-    ///
-    /// On Unix, connects to a Unix socket path. On non-Unix (Windows/macOS),
-    /// delegates to bollard's platform-aware `connect_with_local_defaults()`
-    /// for standard Docker Desktop / named-pipe connections.
+    /// Construct a bollard client for the given endpoint. Unix: socket path; otherwise
+    /// bollard's platform-aware defaults (Docker Desktop / named pipe).
     #[cfg(unix)]
     fn connect(socket: &str) -> anyhow::Result<Docker> {
         // DOCKER_HOST-style URLs or "default" — let bollard resolve the endpoint.
@@ -388,8 +371,7 @@ impl SandboxManager {
 
     #[cfg(not(unix))]
     fn connect(socket: &str) -> anyhow::Result<Docker> {
-        // On Windows, bollard's defaults handle Docker Desktop's named pipe.
-        // Custom npipe:// or tcp:// endpoints are handled via DOCKER_HOST.
+        // On Windows, bollard's defaults handle Docker Desktop's named pipe; custom endpoints via DOCKER_HOST.
         let _ = socket; // acknowledged; bollard handles the platform default.
         Ok(Docker::connect_with_local_defaults()?)
     }
@@ -448,13 +430,9 @@ impl SandboxManager {
     }
 }
 
-/// Pure builder for the container spec of a sandbox. Kept free of Docker so
-/// the hardening posture (capabilities dropped, read-only rootfs, pids limit,
-/// non-root user) is unit-testable without a daemon.
-///
-/// `podman_hardening_flags` below mirrors this builder for the CLI path and a
-/// test asserts the two agree — if you change a hardening knob here, change it
-/// there too.
+/// Pure builder for the container spec: hardening posture (caps dropped, read-only rootfs,
+/// pids limit, non-root user) unit-testable without a daemon. `podman_hardening_flags`
+/// mirrors this builder for the CLI path; a test asserts they agree.
 pub fn container_config(config: &SandboxConfig) -> Config<String> {
     let host_config = HostConfig {
         mounts: Some(
@@ -473,40 +451,22 @@ pub fn container_config(config: &SandboxConfig) -> Config<String> {
         memory: config.resources.memory_mb.map(|m| m * 1024 * 1024),
         cpu_count: config.resources.cpu_count,
         network_mode: Some(config.network_mode.clone()),
-        // Security hardening: drop every Linux capability, forbid
-        // privilege escalation and new namespaces, and bound the process
-        // count. The image's own USER still applies; we never request
-        // privileged or a host user namespace.
+        // Drop all caps, no privilege escalation/new namespaces, bounded pids; image USER still applies, never privileged.
         cap_drop: Some(vec!["ALL".to_string()]),
         cap_add: None,
         privileged: Some(false),
         security_opt: Some(vec![
             "no-new-privileges:true".to_string(),
-            // "seccomp=default" is not valid for the Docker API: the value
-            // must be a JSON profile, not a name. Omit it and let the
-            // daemon apply its default seccomp profile.
+            // "seccomp=default" is invalid for the Docker API (needs a JSON profile); omit and let the daemon apply its default.
         ]),
         readonly_rootfs: Some(true),
         pids_limit: Some(SANDBOX_PIDS_LIMIT),
-        // GPU device request, when the caller asked for one. `gpu` holds a
-        // fully-qualified CDI device name (e.g. `nvidia.com/gpu=all`):
-        // driver = everything before '=', device_ids = everything after.
-        // No request means the container cannot see the GPU at all.
-        //
-        // Docker honours `DeviceRequests`. Podman's Docker-compatible API
-        // ignores it, and Podman rejects a CDI name in `Devices`
-        // (`stat nvidia.com/gpu=all: no such file`). A `/dev/dxg` device
-        // mapping alone makes the node appear but NVML cannot open the
-        // driver through it, so Podman needs CDI resolution (only the
-        // `podman` CLI does that). The CLI therefore takes a separate
-        // path for GPU requests; this field stays for Docker.
-        //
-        // `gpu` is kept verbatim as a single device id: a CDI name is not
-        // a driver + id pair, and splitting it on `=` produced
-        // driver="nvidia.com/gpu", device_ids=["nvidia.com/gpu"] and
-        // capabilities=[["all"]], which Docker does not recognise. Emit the
-        // name as the id and leave driver/capabilities unset so the daemon
-        // resolves it as-is.
+        // GPU request, when asked for: `gpu` is a fully-qualified CDI device name (e.g.
+        // `nvidia.com/gpu=all`), kept verbatim as a single device id — splitting on `=` yields
+        // driver/id/capabilities pairs Docker does not recognise. Docker honours `DeviceRequests`;
+        // Podman's Docker API ignores it and rejects CDI names in `Devices` (and a bare /dev/dxg
+        // mapping leaves NVML unable to open the driver), so Podman GPU goes through the `podman`
+        // CLI — the only CDI resolver. This field is the Docker path.
         device_requests: config.gpu.as_ref().map(|cdi| {
             vec![bollard::models::DeviceRequest {
                 device_ids: Some(vec![cdi.clone()]),
@@ -527,8 +487,7 @@ pub fn container_config(config: &SandboxConfig) -> Config<String> {
                 .collect(),
         ),
         working_dir: config.working_dir.clone(),
-        // Non-root by default: the image's own USER cannot be relied on,
-        // so pin a non-root UID/GID (65532 = nobody:nogroup).
+        // Pin a non-root UID/GID (65532 = nobody:nogroup): the image's own USER cannot be relied on.
         user: Some(
             config
                 .user
@@ -540,10 +499,8 @@ pub fn container_config(config: &SandboxConfig) -> Config<String> {
     }
 }
 
-/// Flags the `podman` CLI needs to reproduce the hardening that
-/// `container_config` expresses as a HostConfig — for the GPU path, where CDI
-/// resolution only happens in the CLI. Derived from the same `SandboxConfig`
-/// so the two paths cannot drift.
+/// CLI flags reproducing the `container_config` hardening for the GPU path, where CDI
+/// resolution only happens in the CLI. Derived from the same `SandboxConfig` — no drift.
 pub fn podman_hardening_flags(config: &SandboxConfig) -> Vec<String> {
     let mut flags = vec![
         "--read-only".to_string(),
@@ -609,8 +566,7 @@ mod tests {
         let hc = container_config(&config(None)).host_config.unwrap();
         let opts = hc.security_opt.unwrap();
         assert!(opts.iter().any(|o| o.starts_with("no-new-privileges")));
-        // Default seccomp comes from the daemon; we never pass a literal
-        // "seccomp=default" (the Docker API rejects non-JSON seccomp values).
+        // Never pass a literal "seccomp=default" (the Docker API rejects non-JSON seccomp values).
         assert!(!opts.iter().any(|o| o == "seccomp=default"));
     }
 
