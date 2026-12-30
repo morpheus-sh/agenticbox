@@ -149,105 +149,13 @@ impl AuditEntry {
     }
 }
 
-/// SHA-256 hash function (pure Rust, no external crypto dependency).
-/// Uses a minimal SHA-256 implementation to keep the dependency tree lean.
+/// SHA-256 hex digest of `input` (lowercase, 64 chars).
 fn sha256_hex(input: &str) -> String {
-    let bytes = input.as_bytes();
-    let hash = sha256_raw(bytes);
-    hash.iter().map(|b| format!("{:02x}", b)).collect()
-}
-
-/// Minimal SHA-256 implementation.
-fn sha256_raw(data: &[u8]) -> [u8; 32] {
-    // SHA-256 constants
-    const K: [u32; 64] = [
-        0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4,
-        0xab1c5ed5, 0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe,
-        0x9bdc06a7, 0xc19bf174, 0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f,
-        0x4a7484aa, 0x5cb0a9dc, 0x76f988da, 0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7,
-        0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967, 0x27b70a85, 0x2e1b2138, 0x4d2c6dfc,
-        0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85, 0xa2bfe8a1, 0xa81a664b,
-        0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070, 0x19a4c116,
-        0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
-        0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7,
-        0xc67178f2,
-    ];
-
-    let mut h: [u32; 8] = [
-        0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab,
-        0x5be0cd19,
-    ];
-
-    // Pre-processing: padding
-    let bit_len = (data.len() as u64) * 8;
-    let mut padded = data.to_vec();
-    padded.push(0x80);
-    while padded.len() % 64 != 56 {
-        padded.push(0);
-    }
-    padded.extend_from_slice(&bit_len.to_be_bytes());
-
-    // Process each 512-bit block
-    for chunk in padded.chunks(64) {
-        let mut w = [0u32; 64];
-        for (i, word) in chunk.chunks(4).enumerate().take(16) {
-            w[i] = u32::from_be_bytes([word[0], word[1], word[2], word[3]]);
-        }
-        for i in 16..64 {
-            let s0 = w[i - 15].rotate_right(7) ^ w[i - 15].rotate_right(18) ^ (w[i - 15] >> 3);
-            let s1 = w[i - 2].rotate_right(17) ^ w[i - 2].rotate_right(19) ^ (w[i - 2] >> 10);
-            w[i] = w[i - 16]
-                .wrapping_add(s0)
-                .wrapping_add(w[i - 7])
-                .wrapping_add(s1);
-        }
-
-        let mut a = h[0];
-        let mut b = h[1];
-        let mut c = h[2];
-        let mut d = h[3];
-        let mut e = h[4];
-        let mut f = h[5];
-        let mut g = h[6];
-        let mut hh = h[7];
-
-        for i in 0..64 {
-            let s1 = e.rotate_right(6) ^ e.rotate_right(11) ^ e.rotate_right(25);
-            let ch = (e & f) ^ ((!e) & g);
-            let temp1 = hh
-                .wrapping_add(s1)
-                .wrapping_add(ch)
-                .wrapping_add(K[i])
-                .wrapping_add(w[i]);
-            let s0 = a.rotate_right(2) ^ a.rotate_right(13) ^ a.rotate_right(22);
-            let maj = (a & b) ^ (a & c) ^ (b & c);
-            let temp2 = s0.wrapping_add(maj);
-
-            hh = g;
-            g = f;
-            f = e;
-            e = d.wrapping_add(temp1);
-            d = c;
-            c = b;
-            b = a;
-            a = temp1.wrapping_add(temp2);
-        }
-
-        h[0] = h[0].wrapping_add(a);
-        h[1] = h[1].wrapping_add(b);
-        h[2] = h[2].wrapping_add(c);
-        h[3] = h[3].wrapping_add(d);
-        h[4] = h[4].wrapping_add(e);
-        h[5] = h[5].wrapping_add(f);
-        h[6] = h[6].wrapping_add(g);
-        h[7] = h[7].wrapping_add(hh);
-    }
-
-    let mut result = [0u8; 32];
-    for (i, val) in h.iter().enumerate() {
-        result[i * 4..i * 4 + 4].copy_from_slice(&val.to_be_bytes());
-    }
-    result
+    use sha2::{Digest, Sha256};
+    Sha256::digest(input.as_bytes())
+        .iter()
+        .map(|b| format!("{:02x}", b))
+        .collect()
 }
 
 /// The persistent audit logger. Appends entries to a JSONL file.
@@ -587,128 +495,44 @@ impl AuditLogger {
         self.verify_chain_ext(Some(self.path.as_path()))
     }
 
+    /// Verify the current log (and, when `rotated_context` is `Some`, every
+    /// rotated file plus the cross-rotation `CHAIN:` link).
     fn verify_chain_ext(&self, rotated_context: Option<&Path>) -> Result<(), AuditError> {
-        // Cross-rotation checks: verify each rotated file's own chain, then
-        // require the current file's first entry to link to the newest tip
-        // (only when rotated files actually exist — a never-rotated log just
-        // starts at genesis).
-        //
-        // `rotated_context` is the CURRENT log file's path (rotated files are
-        // its siblings by name pattern) — never None from a caller here; the
-        // signature keeps the historical Option for internal callers.
-        if let Some(ctx) = rotated_context {
-            // Verify every rotated file's own chain, in rotation order. The
-            // OLDEST KEPT rotated file is the trust root: its first entry may
-            // start at plain "genesis" OR carry CHAIN:<hash> pointing to a
-            // predecessor that prune_rotated_files already deleted (history
-            // beyond max_files is unverifiable by design). Every LATER file
-            // must link exactly to the previous file's tip, making the whole
-            // retained history one long verifiable chain — deleting,
-            // reordering, or tampering with any kept rotated file is detected.
-            let rotated_paths = list_rotated_files_oldest_first(ctx);
-            let mut prev_tip: Option<String> = None;
-            for (idx, rp) in rotated_paths.iter().enumerate() {
-                // First retained file = trust root (head may link to a pruned
-                // predecessor); every later file must link exactly to the
-                // previous file's tip via CHAIN:<hash>.
-                let entries = read_all_entries(rp)?;
-                let mut expected_prev: Option<String> = match (idx, &prev_tip) {
-                    (0, _) => None,
-                    (_, Some(tip)) => Some(format!("CHAIN:{}", tip)),
-                    (_, None) => Some("genesis".to_string()),
-                };
-                for entry in &entries {
-                    if let Some(exp) = &expected_prev {
-                        if entry.prev_hash != *exp {
-                            return Err(AuditError::ChainBroken {
-                                seq: entry.seq,
-                                expected: exp.clone(),
-                                actual: entry.prev_hash.clone(),
-                            });
-                        }
-                    }
-                    let computed = entry.compute_hash();
-                    if computed != entry.self_hash {
-                        return Err(AuditError::ChainBroken {
-                            seq: entry.seq,
-                            expected: entry.self_hash.clone(),
-                            actual: computed,
-                        });
-                    }
-                    expected_prev = Some(entry.self_hash.clone());
-                }
-                prev_tip = entries.last().map(|e| e.self_hash.clone());
-            }
-            let has_rotations = !rotated_paths.is_empty();
-            let entries = self.read_all()?;
-            let mut expected_prev = "genesis".to_string();
-
-            for (i, entry) in entries.iter().enumerate() {
-                if i == 0 && has_rotations {
-                    // First entry of a continued log normally links to the
-                    // rotated file's chain tip. EXCEPTION: if the file was
-                    // rotated while EMPTY, rotate_locked stores no pending
-                    // link and the fresh file starts at plain "genesis" —
-                    // accept that too, otherwise verify false-positives on
-                    // a perfectly valid empty-rotation log.
-                    let tip = newest_rotated_tip(ctx).unwrap_or_else(|| "genesis".to_string());
-                    let chain_ok = match entry.prev_hash.strip_prefix("CHAIN:") {
-                        Some(rest) if rest == tip && tip != "genesis" => true,
-                        _ => entry.prev_hash == "genesis" && tip == "genesis",
-                    };
-                    if !chain_ok {
-                        return Err(AuditError::ChainBroken {
-                            seq: entry.seq,
-                            expected: format!("CHAIN:{}", tip),
-                            actual: entry.prev_hash.clone(),
-                        });
-                    }
-                } else {
-                    if entry.prev_hash != expected_prev {
-                        return Err(AuditError::ChainBroken {
-                            seq: entry.seq,
-                            expected: expected_prev,
-                            actual: entry.prev_hash.clone(),
-                        });
-                    }
-                }
-                let computed = entry.compute_hash();
-                if computed != entry.self_hash {
-                    return Err(AuditError::ChainBroken {
-                        seq: entry.seq,
-                        expected: entry.self_hash.clone(),
-                        actual: computed,
-                    });
-                }
-                expected_prev = entry.self_hash.clone();
-            }
-            return Ok(());
+        let Some(ctx) = rotated_context else {
+            return verify_current(&self.read_all()?, None);
+        };
+        // Verify every rotated file's own chain, in rotation order. The
+        // OLDEST KEPT rotated file is the trust root: its first entry may
+        // start at plain "genesis" OR carry CHAIN:<hash> pointing to a
+        // predecessor that prune_rotated_files already deleted (history
+        // beyond max_files is unverifiable by design). Every LATER file
+        // must link exactly to the previous file's tip, making the whole
+        // retained history one long verifiable chain — deleting,
+        // reordering, or tampering with any kept rotated file is detected.
+        let rotated_paths = list_rotated_files_oldest_first(ctx);
+        let mut prev_tip: Option<String> = None;
+        for (idx, rp) in rotated_paths.iter().enumerate() {
+            let entries = read_all_entries(rp)?;
+            let anchor = match (idx, &prev_tip) {
+                (0, _) => None,
+                (_, Some(tip)) => Some(format!("CHAIN:{}", tip)),
+                (_, None) => Some("genesis".to_string()),
+            };
+            verify_entries(&entries, anchor)?;
+            prev_tip = entries_tip(&entries);
         }
-
-        let entries = self.read_all()?;
-        let mut expected_prev = "genesis".to_string();
-
-        for entry in &entries {
-            if entry.prev_hash != expected_prev {
-                return Err(AuditError::ChainBroken {
-                    seq: entry.seq,
-                    expected: expected_prev,
-                    actual: entry.prev_hash.clone(),
-                });
+        // The current file: genesis when it is the only file, otherwise the
+        // rotated history's newest tip (see `verify_current` for the
+        // empty-rotation exception).
+        let tip = if rotated_paths.is_empty() {
+            None
+        } else {
+            match newest_rotated_tip(ctx) {
+                Some(t) if !t.is_empty() => Some(t),
+                _ => Some("genesis".to_string()),
             }
-            // Verify self_hash
-            let computed = entry.compute_hash();
-            if computed != entry.self_hash {
-                return Err(AuditError::ChainBroken {
-                    seq: entry.seq,
-                    expected: entry.self_hash.clone(),
-                    actual: computed,
-                });
-            }
-            expected_prev = entry.self_hash.clone();
-        }
-
-        Ok(())
+        };
+        verify_current(&self.read_all()?, tip.as_deref())
     }
 
     /// Count entries by decision type (allow/deny).
@@ -743,27 +567,7 @@ impl AuditLogger {
     /// Check whether the current log file should be rotated based on
     /// configured size and age limits.
     fn should_rotate(&self) -> bool {
-        if !self.path.exists() {
-            return false;
-        }
-        // Check size
-        if let Ok(metadata) = std::fs::metadata(&self.path) {
-            if metadata.len() >= self.rotation.max_size_bytes {
-                return true;
-            }
-        }
-        // Check age (file modification time)
-        if let Ok(metadata) = std::fs::metadata(&self.path) {
-            if let Ok(modified) = metadata.modified() {
-                if let Ok(elapsed) = modified.elapsed() {
-                    let max_age_secs = self.rotation.max_age_days * 86400;
-                    if elapsed.as_secs() >= max_age_secs {
-                        return true;
-                    }
-                }
-            }
-        }
-        false
+        should_rotate_at(&self.path, &self.rotation)
     }
 
     /// Rotate the audit log file.
@@ -772,9 +576,6 @@ impl AuditLogger {
     /// next available number, then starts a fresh file. Old rotated files
     /// beyond `max_files` are pruned (oldest first).
     ///
-    /// After rotation, the logger's chain state is reset (genesis, seq=1)
-    /// because the new file starts fresh.
-    ///
     /// IMPORTANT: call only while holding the exclusive lock on the log file
     /// (see `log()`). Renaming the file outside the lock races concurrent
     /// writers into the renamed file.
@@ -782,8 +583,7 @@ impl AuditLogger {
         self.rotate_locked()
     }
 
-    /// Lock-held rotation. The caller must hold the exclusive lock or be the
-    /// sole writer (see `log()`); the rename must not race a concurrent writer.
+    /// Lock-held rotation (see `rotate`).
     ///
     /// Cross-rotation chain link: the previous log file's chain tip is recorded
     /// via a `CHAIN:<hash>` prev_hash on the first entry of the new file, so
@@ -793,97 +593,57 @@ impl AuditLogger {
         if !self.path.exists() {
             return Ok(());
         }
-
+        let (dir, stem, ext) = rotated_parts(&self.path);
         // Capture the chain tip of the file being rotated, BEFORE the rename.
-        let chain_tip = read_chain_tail(&self.path)?;
+        let chain_tip = read_chain_tail(&self.path)?.0;
 
-        // Find the next available rotation number
-        let dir = self.path.parent().unwrap_or(Path::new("."));
-        let stem = self.path.file_stem().unwrap_or_default().to_string_lossy();
-        let ext = self
-            .path
-            .extension()
-            .map(|e| format!(".{}", e.to_string_lossy()))
-            .unwrap_or_default();
-
+        // Rename the current log to the next free rotation number.
         let mut n = 1;
-        let mut rotated_path = dir.join(format!("{}.rotated.{}{}", stem, n, ext));
+        let mut rotated_path = rotated_name(dir, &stem, &ext, n);
         while rotated_path.exists() {
             n += 1;
-            rotated_path = dir.join(format!("{}.rotated.{}{}", stem, n, ext));
+            rotated_path = rotated_name(dir, &stem, &ext, n);
         }
-
-        // Rename current log to rotated name
         std::fs::rename(&self.path, &rotated_path)?;
-
         tracing::info!(
             from = %self.path.display(),
             to = %rotated_path.display(),
             "Audit log rotated"
         );
 
-        // Prune old rotated files beyond max_files
         self.prune_rotated_files(dir, &stem, &ext)?;
 
-        // Reset chain state for the new file
         self.last_hash = "genesis".to_string();
         self.next_seq = 1;
         // Remember the rotated file's chain tip — the first entry of the new
-        // file links to it via `CHAIN:<hash>` prev_hash.
-        //
-        // The pre-rename tip is normally what survives the rename, but pruning
-        // can drop that generation when `max_files` is small: the in-memory
-        // link would then name a file that no longer exists and every later
-        // verify would report ChainBroken. Prefer the pre-rename tip only if
-        // the rotated files still end at it; otherwise fall back to the tip of
-        // the newest surviving rotated file (which is what a verifier reads).
-        self.pending_chain_link = match chain_tip.0.as_str() {
+        // file links to it via `CHAIN:<hash>` prev_hash. Pruning can drop that
+        // generation when `max_files` is small: the pre-rename tip would then
+        // name a file that no longer exists and every later verify would
+        // report ChainBroken, so fall back to the tip of the newest surviving
+        // rotated file (which is what a verifier reads).
+        self.pending_chain_link = match chain_tip.as_str() {
             "genesis" | "" => None,
-            pre => {
-                let surviving = newest_rotated_tip_from(dir, &stem, &ext);
-                match surviving {
-                    Some(t) if t == pre => Some(pre.to_string()),
-                    Some(t) if !t.is_empty() && t != "genesis" => Some(t),
-                    _ => None,
-                }
-            }
+            pre => match newest_rotated_tip_from(dir, &stem, &ext) {
+                Some(t) if t == pre => Some(pre.to_string()),
+                Some(t) if !t.is_empty() && t != "genesis" => Some(t),
+                _ => None,
+            },
         };
-
         Ok(())
     }
 
     /// Remove old rotated files beyond the configured `max_files` limit.
     /// Keeps the most recent `max_files` rotated files, removes the rest.
     fn prune_rotated_files(&self, dir: &Path, stem: &str, ext: &str) -> Result<(), AuditError> {
-        use std::fs;
-
-        let pattern = format!("{}.rotated.", stem);
         // Prune by the rotation NUMBER in the filename (monotonic, assigned
         // at rotate time), not mtime — a restored/AV-touched copy bumps mtime
         // and would make us delete the WRONG generation.
-        let mut rotated: Vec<(u64, PathBuf)> = Vec::new();
-
-        for entry in fs::read_dir(dir)? {
-            let entry = entry?;
-            let name = entry.file_name().to_string_lossy().to_string();
-            if name.starts_with(&pattern) && name.ends_with(ext) {
-                let num: Option<u64> = name[pattern.len()..name.len() - ext.len()].parse().ok();
-                if let Some(num) = num {
-                    rotated.push((num, entry.path()));
-                }
-            }
-        }
-
-        // Sort by rotation number (oldest first)
-        rotated.sort_by_key(|(num, _)| *num);
-
-        // Remove oldest files beyond max_files
+        let mut rotated = list_rotations_oldest_first(dir, stem, ext)?;
         while rotated.len() > self.rotation.max_files {
-            let (_, path) = rotated.remove(0);
-            let _ = fs::remove_file(&path);
+            let path = rotated.remove(0);
+            let _ = std::fs::remove_file(&path);
             tracing::info!(path = %path.display(), "Pruned old rotated audit log");
         }
-
         Ok(())
     }
 
@@ -944,6 +704,77 @@ impl Default for RotationConfig {
 
 // ─── Internal helpers ──────────────────────────────────────────
 
+/// Check one entry: the chain link must match `expected_prev` when given, and
+/// `self_hash` must equal the entry's recomputed hash.
+fn verify_entry(entry: &AuditEntry, expected_prev: Option<&str>) -> Result<(), AuditError> {
+    if let Some(exp) = expected_prev {
+        if entry.prev_hash != exp {
+            return Err(AuditError::ChainBroken {
+                seq: entry.seq,
+                expected: exp.to_string(),
+                actual: entry.prev_hash.clone(),
+            });
+        }
+    }
+    let computed = entry.compute_hash();
+    if computed != entry.self_hash {
+        return Err(AuditError::ChainBroken {
+            seq: entry.seq,
+            expected: entry.self_hash.clone(),
+            actual: computed,
+        });
+    }
+    Ok(())
+}
+
+/// Verify a contiguous run of entries. `anchor` is the requirement on the
+/// FIRST entry's `prev_hash` (`None` = no requirement, e.g. the trust root of
+/// a rotated history whose predecessor was pruned); every later entry must
+/// link to the previous entry's `self_hash`.
+fn verify_entries(entries: &[AuditEntry], anchor: Option<String>) -> Result<(), AuditError> {
+    let mut expected = anchor;
+    for entry in entries {
+        verify_entry(entry, expected.as_deref())?;
+        expected = Some(entry.self_hash.clone());
+    }
+    Ok(())
+}
+
+/// The chain tip of a run of entries (last `self_hash`), if any.
+fn entries_tip(entries: &[AuditEntry]) -> Option<String> {
+    entries.last().map(|e| e.self_hash.clone())
+}
+
+/// Verify the CURRENT log file against the rotated history.
+///
+/// * `rotated_tip` = `None`: plain `verify_chain` — first entry must be
+///   `genesis` (an empty log trivially passes).
+/// * `rotated_tip` = `Some(tip)`: first entry must be `CHAIN:<tip>`, except
+///   that a `tip` of `"genesis"` means the rotated file was EMPTY (no chain
+///   link stored), so a plain `genesis` head is accepted too.
+fn verify_current(entries: &[AuditEntry], rotated_tip: Option<&str>) -> Result<(), AuditError> {
+    match rotated_tip {
+        None => verify_entries(entries, Some("genesis".to_string())),
+        Some(tip) => {
+            if let Some(first) = entries.first() {
+                let chain_ok = match first.prev_hash.strip_prefix("CHAIN:") {
+                    Some(rest) if rest == tip && tip != "genesis" => true,
+                    _ => first.prev_hash == "genesis" && tip == "genesis",
+                };
+                if !chain_ok {
+                    return Err(AuditError::ChainBroken {
+                        seq: first.seq,
+                        expected: format!("CHAIN:{}", tip),
+                        actual: first.prev_hash.clone(),
+                    });
+                }
+            }
+            // Head already validated; the rest must chain to it.
+            verify_entries(entries, None)
+        }
+    }
+}
+
 /// Read all entries from a JSONL file. Returns empty vec if file doesn't exist.
 ///
 /// Crash tolerance: a single trailing line that fails to parse is treated as
@@ -992,76 +823,99 @@ fn read_all_entries(path: &Path) -> Result<Vec<AuditEntry>, AuditError> {
 /// Read the last entry's hash and the next sequence number from an existing log.
 fn read_chain_tail(path: &Path) -> Result<(String, u64), AuditError> {
     let entries = read_all_entries(path)?;
-    if entries.is_empty() {
-        return Ok(("genesis".to_string(), 1));
+    Ok(match entries.last() {
+        Some(last) => (last.self_hash.clone(), last.seq + 1),
+        None => ("genesis".to_string(), 1),
+    })
+}
+
+/// Split a log path into `(dir, stem, ext)` — the triple the rotated-file
+/// naming scheme is built from: `<dir>/<stem>.rotated.<N><ext>`.
+fn rotated_parts(path: &Path) -> (&Path, String, String) {
+    let dir = path.parent().unwrap_or_else(|| Path::new("."));
+    let stem = path
+        .file_stem()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .to_string();
+    let ext = path
+        .extension()
+        .map(|e| format!(".{}", e.to_string_lossy()))
+        .unwrap_or_default();
+    (dir, stem, ext)
+}
+
+/// The canonical filename for rotation number `n` of a log stem/extension.
+fn rotated_name(dir: &Path, stem: &str, ext: &str, n: u64) -> PathBuf {
+    dir.join(format!("{}.rotated.{}{}", stem, n, ext))
+}
+
+/// Read the rotation number encoded in a rotated filename, if it has the
+/// `<stem>.rotated.<N><ext>` shape.
+fn rotated_number(name: &str, pattern: &str, ext: &str) -> Option<u64> {
+    if !name.starts_with(pattern) || !name.ends_with(ext) {
+        return None;
     }
-    let last = entries.last().unwrap();
-    Ok((last.self_hash.clone(), last.seq + 1))
+    name[pattern.len()..name.len() - ext.len()].parse().ok()
+}
+
+/// All rotated files for `(stem, ext)` in `dir`, oldest rotation first.
+///
+/// Ordered by the rotation NUMBER from the filename (stable, assigned
+/// monotonically at rotate time) — never by mtime: rewriting a rotated file
+/// (restore, copy, AV scan) bumps it and would reorder the chain.
+fn list_rotations_oldest_first(
+    dir: &Path,
+    stem: &str,
+    ext: &str,
+) -> Result<Vec<PathBuf>, AuditError> {
+    let pattern = format!("{}.rotated.", stem);
+    let mut rotated: Vec<(u64, PathBuf)> = Vec::new();
+    for entry in std::fs::read_dir(dir)? {
+        let entry = entry?;
+        let name = entry.file_name().to_string_lossy().to_string();
+        if let Some(num) = rotated_number(&name, &pattern, ext) {
+            rotated.push((num, entry.path()));
+        }
+    }
+    rotated.sort_by_key(|(num, _)| *num);
+    Ok(rotated.into_iter().map(|(_, p)| p).collect())
 }
 
 /// Find the newest `*.rotated.*` sibling of `current` and return its chain tip
 /// (last entry's `self_hash`). Returns `None` if no rotated files exist.
 fn newest_rotated_tip(current: &Path) -> Option<String> {
-    let dir = current.parent().unwrap_or_else(|| Path::new("."));
-    let stem = current.file_stem()?.to_string_lossy();
-    let ext = current
-        .extension()
-        .map(|e| format!(".{}", e.to_string_lossy()))
-        .unwrap_or_default();
+    let (dir, stem, ext) = rotated_parts(current);
     newest_rotated_tip_from(dir, &stem, &ext)
 }
 
-/// Directory-scoped variant used by `verify_chain_with_rotations` and tests.
+/// Directory-scoped variant used by `rotate_locked` and `verify_*`.
 fn newest_rotated_tip_from(dir: &Path, stem: &str, ext: &str) -> Option<String> {
-    list_rotated_files_oldest_first_inner(dir, stem, ext)
+    list_rotations_oldest_first(dir, stem, ext)
+        .ok()?
         .last()
         .and_then(|p| read_chain_tail(p).ok())
         .map(|(hash, _)| hash)
 }
 
-/// All `*.rotated.*` siblings of `current`, oldest (by mtime) first.
+/// All `*.rotated.*` siblings of `current`, oldest (by rotation number) first.
 fn list_rotated_files_oldest_first(current: &Path) -> Vec<PathBuf> {
-    let dir = match current.parent() {
-        Some(d) => d,
-        None => return Vec::new(),
-    };
-    let stem = match current.file_stem() {
-        Some(s) => s.to_string_lossy().to_string(),
-        None => return Vec::new(),
-    };
-    let ext = current
-        .extension()
-        .map(|e| format!(".{}", e.to_string_lossy()))
-        .unwrap_or_default();
-    list_rotated_files_oldest_first_inner(dir, &stem, &ext)
+    let (dir, stem, ext) = rotated_parts(current);
+    list_rotations_oldest_first(dir, &stem, &ext).unwrap_or_default()
 }
 
-fn list_rotated_files_oldest_first_inner(dir: &Path, stem: &str, ext: &str) -> Vec<PathBuf> {
-    let pattern = format!("{}.rotated.", stem);
-    // (rotation_number, mtime, path) — order by the rotation NUMBER from the
-    // filename (stable, assigned monotonically at rotate time); mtime only as
-    // a tiebreak. mtime alone is wrong: rewriting a rotated file (restore,
-    // copy, AV scan) bumps it and reorders the chain.
-    let mut rotated: Vec<(u64, std::time::SystemTime, PathBuf)> = Vec::new();
-    let Ok(rd) = std::fs::read_dir(dir) else {
-        return rotated.into_iter().map(|(_, _, p)| p).collect();
+/// Whether the log at `path` has reached the configured size or age limit.
+fn should_rotate_at(path: &Path, rotation: &RotationConfig) -> bool {
+    let Ok(metadata) = std::fs::metadata(path) else {
+        return false;
     };
-    for entry in rd.flatten() {
-        let name = entry.file_name().to_string_lossy().to_string();
-        if !name.starts_with(&pattern) || !name.ends_with(ext) {
-            continue;
-        }
-        let num = name[pattern.len()..name.len() - ext.len()]
-            .parse::<u64>()
-            .unwrap_or(u64::MAX);
-        let mtime = entry
-            .metadata()
-            .and_then(|m| m.modified())
-            .unwrap_or(std::time::SystemTime::UNIX_EPOCH);
-        rotated.push((num, mtime, entry.path()));
+    if metadata.len() >= rotation.max_size_bytes {
+        return true;
     }
-    rotated.sort_by_key(|(n, t, _)| (*n, *t));
-    rotated.into_iter().map(|(_, _, p)| p).collect()
+    match metadata.modified().ok().and_then(|m| m.elapsed().ok()) {
+        Some(elapsed) => elapsed.as_secs() >= rotation.max_age_days * 86400,
+        None => false,
+    }
 }
 
 #[cfg(test)]
