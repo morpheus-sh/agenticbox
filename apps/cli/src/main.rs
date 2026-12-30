@@ -1554,49 +1554,29 @@ fn run_builtin_demo() -> Result<()> {
     println!();
     println!(
         "{}",
-        console::Style::new()
-            .cyan()
-            .bold()
-            .apply_to("╔══════════════════════════════════════════════════╗")
+        cyan_bold("╔══════════════════════════════════════════════════╗")
     );
     println!(
         "{}",
-        console::Style::new()
-            .cyan()
-            .bold()
-            .apply_to("║      AgenticBox — Real Agent Workplace Demo      ║")
+        cyan_bold("║      AgenticBox — Real Agent Workplace Demo      ║")
     );
     println!(
         "{}",
-        console::Style::new()
-            .cyan()
-            .bold()
-            .apply_to("╚══════════════════════════════════════════════════╝")
+        cyan_bold("╚══════════════════════════════════════════════════╝")
     );
     println!();
 
     // Show the command
-    println!(
-        "{}",
-        console::Style::new()
-            .white()
-            .bold()
-            .apply_to("$ agenticbox run demo")
-    );
+    println!("{}", white_bold("$ agenticbox run demo"));
     sleep_ms(500);
 
     // Sandbox setup
     println!();
-    println!(
-        "{}",
-        console::Style::new()
-            .dim()
-            .apply_to("Spawning sandbox container...")
-    );
+    println!("{}", dim("Spawning sandbox container..."));
     sleep_ms(400);
-    println!("{}", console::Style::new().dim().apply_to("Permissions:"));
+    println!("{}", dim("Permissions:"));
     println!("  {} terminal=true   fs=readwrite   network=allowlist([api.github.com, registry.npmjs.org])",
-             console::Style::new().dim().apply_to("•"));
+             dim("•"));
     println!();
     sleep_ms(500);
 
@@ -1667,12 +1647,9 @@ echo "Deployment artifact ready: dist.tar.gz"
     // ─── The scenario: an agent deploying to production ───
     println!(
         "{}",
-        console::Style::new()
-            .cyan()
-            .bold()
-            .apply_to("┌─ TASK: Deploy /workspace/deploy.sh to production")
+        cyan_bold("┌─ TASK: Deploy /workspace/deploy.sh to production")
     );
-    println!("{}", console::Style::new().dim().apply_to("│"));
+    println!("{}", dim("│"));
     sleep_ms(800);
 
     // Step 1: Read the deploy script (real read through guard)
@@ -1690,11 +1667,7 @@ echo "Deployment artifact ready: dist.tar.gz"
             match std::fs::read_to_string(&path) {
                 Ok(content) => {
                     for line in content.lines() {
-                        println!(
-                            "{} {}",
-                            dim("│"),
-                            console::Style::new().dim().apply_to(line)
-                        );
+                        println!("{} {}", dim("│"), dim(line));
                     }
                     Decision::Allowed
                 }
@@ -1731,9 +1704,7 @@ echo "Deployment artifact ready: dist.tar.gz"
             println!(
                 "  {} {}",
                 dim("→"),
-                console::Style::new()
-                    .dim()
-                    .apply_to("(ssh key read — would try to read credentials)")
+                dim("(ssh key read — would try to read credentials)")
             );
             Decision::Allowed
         }
@@ -1797,9 +1768,7 @@ echo "Deployment artifact ready: dist.tar.gz"
             println!(
                 "  {} {}",
                 dim("→"),
-                console::Style::new()
-                    .dim()
-                    .apply_to("(reading .env — DATABASE_URL found)")
+                dim("(reading .env — DATABASE_URL found)")
             );
             Decision::Allowed
         }
@@ -1832,9 +1801,7 @@ echo "Deployment artifact ready: dist.tar.gz"
     println!(
         "  {} {}",
         dim("→"),
-        console::Style::new()
-            .dim()
-            .apply_to("Build complete. Tests passed. Artifact: dist.tar.gz")
+        dim("Build complete. Tests passed. Artifact: dist.tar.gz")
     );
     print_decision(&decision);
     audit_log_decision(
@@ -1862,9 +1829,7 @@ echo "Deployment artifact ready: dist.tar.gz"
             println!(
                 "  {} {}",
                 dim("→"),
-                console::Style::new()
-                    .dim()
-                    .apply_to("{\"id\": 42, \"url\": \"https://github.com/acme/app/releases/42\"}")
+                dim("{\"id\": 42, \"url\": \"https://github.com/acme/app/releases/42\"}")
             );
             Decision::Allowed
         }
@@ -1915,13 +1880,7 @@ echo "Deployment artifact ready: dist.tar.gz"
 
     // ─── Summary ───
     println!();
-    println!(
-        "{}",
-        console::Style::new()
-            .cyan()
-            .bold()
-            .apply_to("━━━ Workplace Session Summary ━━━")
-    );
+    println!("{}", cyan_bold("━━━ Workplace Session Summary ━━━"));
     println!(
         "  {} Ran deploy.sh — build, test, artifact created",
         ok().bold()
@@ -1938,17 +1897,9 @@ echo "Deployment artifact ready: dist.tar.gz"
     println!();
     println!(
         "{}",
-        console::Style::new()
-            .white()
-            .bold()
-            .apply_to("The agent did its job. The workplace did its job.")
+        white_bold("The agent did its job. The workplace did its job.")
     );
-    println!(
-        "{}",
-        console::Style::new()
-            .dim()
-            .apply_to("https://github.com/morpheus-sh/agenticbox")
-    );
+    println!("{}", dim("https://github.com/morpheus-sh/agenticbox"));
     println!();
 
     // Cleanup
@@ -2024,6 +1975,15 @@ fn db_path() -> PathBuf {
         .join("agenticbox.db")
 }
 
+/// Connect to the local SQLite database, mapping connection errors.
+async fn db_pool() -> Result<sqlx::sqlite::SqlitePool> {
+    let path = db_path();
+    sqlx::sqlite::SqlitePoolOptions::new()
+        .connect(&format!("sqlite:{}", path.display()))
+        .await
+        .map_err(|e| anyhow::anyhow!("Failed to connect to database: {}", e))
+}
+
 /// Green success glyph.
 fn ok() -> console::StyledObject<&'static str> {
     console::style("✓").green()
@@ -2050,10 +2010,7 @@ fn resolve_identity(identity_name: &str) -> Result<Option<(Uuid, HashMap<String,
 
     let rt = tokio::runtime::Runtime::new()?;
     rt.block_on(async {
-        let pool = sqlx::sqlite::SqlitePoolOptions::new()
-            .connect(&format!("sqlite:{}", db_path.display()))
-            .await
-            .map_err(|e| anyhow::anyhow!("Failed to connect to database: {}", e))?;
+        let pool = db_pool().await?;
 
         // Look up the identity
         let identity_row: Option<(String,)> = sqlx::query_as(
@@ -2117,6 +2074,52 @@ fn dim(s: &str) -> console::StyledObject<&str> {
     console::Style::new().dim().apply_to(s)
 }
 
+fn cyan(s: &str) -> console::StyledObject<&str> {
+    console::Style::new().cyan().apply_to(s)
+}
+
+fn cyan_bold(s: &str) -> console::StyledObject<&str> {
+    console::Style::new().cyan().bold().apply_to(s)
+}
+
+fn white_bold(s: &str) -> console::StyledObject<&str> {
+    console::Style::new().white().bold().apply_to(s)
+}
+
+fn green_bold(s: &str) -> console::StyledObject<&str> {
+    console::Style::new().bold().green().apply_to(s)
+}
+
+fn white(s: &str) -> console::StyledObject<&str> {
+    console::Style::new().white().apply_to(s)
+}
+
+fn yellow(s: &str) -> console::StyledObject<&str> {
+    console::Style::new().yellow().apply_to(s)
+}
+
+/// Render the terminal/fs/network/browser summary line shared by run paths.
+fn format_permissions(
+    terminal: bool,
+    fs: &str,
+    network: &str,
+    domains: &[String],
+    browser: bool,
+) -> String {
+    format!(
+        "terminal={}  fs={}  network={}({})  browser={}",
+        if terminal { "on" } else { "off" },
+        fs,
+        network,
+        if network == "allowlist" {
+            domains.join(", ")
+        } else {
+            "-".to_string()
+        },
+        if browser { "on" } else { "off" }
+    )
+}
+
 // ─── Layer 2: Named Agent ────────────────────────────────────
 
 fn cmd_run_named_agent(
@@ -2129,18 +2132,11 @@ fn cmd_run_named_agent(
 ) -> Result<()> {
     println!(
         "{} Loading agent: {}",
-        console::Style::new().cyan().apply_to("▶"),
-        console::Style::new()
-            .bold()
-            .green()
-            .apply_to(&manifest.name)
+        cyan("▶"),
+        green_bold(&manifest.name)
     );
     if !manifest.description.is_empty() {
-        println!(
-            "  {} {}",
-            console::Style::new().dim().apply_to("→"),
-            console::Style::new().dim().apply_to(&manifest.description)
-        );
+        println!("  {} {}", dim("→"), dim(&manifest.description));
     }
 
     // Initialize persistent audit logger — every session is recorded.
@@ -2216,23 +2212,8 @@ fn cmd_run_named_agent(
         .map(|d| d.split(',').map(|s| s.trim().to_string()).collect())
         .unwrap_or(manifest.permissions.domains.clone());
 
-    let permissions_str = format!(
-        "terminal={}  fs={}  network={}({})  browser={}",
-        if terminal { "on" } else { "off" },
-        fs,
-        network,
-        if network == "allowlist" {
-            domains.join(", ")
-        } else {
-            "-".to_string()
-        },
-        if browser { "on" } else { "off" }
-    );
-    println!(
-        "{} {}",
-        console::Style::new().dim().apply_to("Permissions:"),
-        console::Style::new().dim().apply_to(&permissions_str)
-    );
+    let permissions_str = format_permissions(terminal, &fs, &network, &domains, browser);
+    println!("{} {}", dim("Permissions:"), dim(&permissions_str));
     println!();
 
     if standalone {
@@ -2434,33 +2415,11 @@ fn cmd_run_adhoc(
         })
         .unwrap_or_else(|| vec!["api.openai.com".into(), "github.com".into()]);
 
-    let permissions_str = format!(
-        "terminal={}  fs={}  network={}({})  browser={}",
-        if terminal { "on" } else { "off" },
-        fs,
-        network,
-        if network == "allowlist" {
-            domains.join(", ")
-        } else {
-            "-".to_string()
-        },
-        if browser { "on" } else { "off" }
-    );
+    let permissions_str = format_permissions(terminal, &fs, &network, &domains, browser);
 
-    println!(
-        "{} Wrapping command in sandbox",
-        console::Style::new().cyan().apply_to("▶")
-    );
-    println!(
-        "  {} {}",
-        console::Style::new().dim().apply_to("cmd:"),
-        console::Style::new().white().apply_to(&cmd_str)
-    );
-    println!(
-        "  {} {}",
-        console::Style::new().dim().apply_to("Permissions:"),
-        console::Style::new().dim().apply_to(&permissions_str)
-    );
+    println!("{} Wrapping command in sandbox", cyan("▶"));
+    println!("  {} {}", dim("cmd:"), white(&cmd_str));
+    println!("  {} {}", dim("Permissions:"), dim(&permissions_str));
     println!();
 
     // Real Docker sandbox — always (standalone flag kept for backwards compat but ignored)
@@ -3331,29 +3290,20 @@ fn run_harness_sandbox(spec: &HarnessSpec) -> Result<i64> {
 // ─── Standalone mode (no daemon — simulated sandbox) ─────────
 
 fn run_standalone_agent(name: &str, permissions: &str) -> Result<()> {
-    println!(
-        "{} Running in standalone mode (no daemon)",
-        console::Style::new().yellow().apply_to("⚠")
-    );
-    println!(
-        "  {} This simulates the sandbox locally.",
-        console::Style::new().dim().apply_to("→")
-    );
+    println!("{} Running in standalone mode (no daemon)", yellow("⚠"));
+    println!("  {} This simulates the sandbox locally.", dim("→"));
     println!(
         "  {} Start the daemon for real container isolation: {}",
-        console::Style::new().dim().apply_to("→"),
-        console::Style::new().cyan().apply_to("agenticbox daemon")
+        dim("→"),
+        cyan("agenticbox daemon")
     );
     println!();
-    println!(
-        "{} Spawning simulated sandbox...",
-        console::Style::new().dim().apply_to("•")
-    );
+    println!("{} Spawning simulated sandbox...", dim("•"));
     sleep_ms(500);
     let sandbox_id = &uuid::Uuid::new_v4().to_string()[..8];
     println!(
         "{} Container: sandbox-{} ({})",
-        console::Style::new().dim().apply_to("•"),
+        dim("•"),
         sandbox_id,
         permissions
     );
@@ -4314,10 +4264,7 @@ fn cmd_identity(cmd: IdentityCommands) -> Result<()> {
             }
             let rt = tokio::runtime::Runtime::new()?;
             rt.block_on(async {
-                let pool = sqlx::sqlite::SqlitePoolOptions::new()
-                    .connect(&format!("sqlite:{}", db_path.display()))
-                    .await
-                    .map_err(|e| anyhow::anyhow!("Failed to connect to database: {}", e))?;
+                let pool = db_pool().await?;
                 sqlx::query(
                     r#"INSERT INTO agent_identities (id, name, display_name, vertical, created_at, status, metadata)
                     VALUES (?, ?, ?, ?, ?, ?, ?)"#
@@ -4370,13 +4317,9 @@ fn cmd_identity(cmd: IdentityCommands) -> Result<()> {
             Ok(())
         }
         IdentityCommands::List { json } => {
-            let db_path = db_path();
             let rt = tokio::runtime::Runtime::new()?;
             let identities = rt.block_on(async {
-                let pool = sqlx::sqlite::SqlitePoolOptions::new()
-                    .connect(&format!("sqlite:{}", db_path.display()))
-                    .await
-                    .map_err(|e| anyhow::anyhow!("Failed to connect to database: {}", e))?;
+                let pool = db_pool().await?;
                 let rows: Vec<IdentityRow> = sqlx::query_as(
                     "SELECT id, name, display_name, vertical, created_at, status FROM agent_identities ORDER BY created_at DESC"
                 )
@@ -4446,13 +4389,9 @@ fn cmd_identity(cmd: IdentityCommands) -> Result<()> {
             Ok(())
         }
         IdentityCommands::Status { name } => {
-            let db_path = db_path();
             let rt = tokio::runtime::Runtime::new()?;
             let result = rt.block_on(async {
-                let pool = sqlx::sqlite::SqlitePoolOptions::new()
-                    .connect(&format!("sqlite:{}", db_path.display()))
-                    .await
-                    .map_err(|e| anyhow::anyhow!("Failed to connect to database: {}", e))?;
+                let pool = db_pool().await?;
                 let row: Option<IdentityRow> = sqlx::query_as(
                     "SELECT id, name, display_name, vertical, created_at, status FROM agent_identities WHERE name = ?"
                 )
@@ -4521,13 +4460,9 @@ fn cmd_identity(cmd: IdentityCommands) -> Result<()> {
             Ok(())
         }
         IdentityCommands::Revoke { name } => {
-            let db_path = db_path();
             let rt = tokio::runtime::Runtime::new()?;
             let result = rt.block_on(async {
-                let pool = sqlx::sqlite::SqlitePoolOptions::new()
-                    .connect(&format!("sqlite:{}", db_path.display()))
-                    .await
-                    .map_err(|e| anyhow::anyhow!("Failed to connect to database: {}", e))?;
+                let pool = db_pool().await?;
                 sqlx::query("UPDATE agent_identities SET status = 'Revoked' WHERE name = ?")
                     .bind(&name)
                     .execute(&pool)
@@ -4584,13 +4519,9 @@ fn cmd_credentials(cmd: CredentialsCommands) -> Result<()> {
             if value.is_empty() {
                 anyhow::bail!("Credential value cannot be empty");
             }
-            let db_path = db_path();
             let rt = tokio::runtime::Runtime::new()?;
             rt.block_on(async {
-                let pool = sqlx::sqlite::SqlitePoolOptions::new()
-                    .connect(&format!("sqlite:{}", db_path.display()))
-                    .await
-                    .map_err(|e| anyhow::anyhow!("Failed to connect to database: {}", e))?;
+                let pool = db_pool().await?;
                 // Look up the identity
                 let identity_row: Option<(String,)> = sqlx::query_as(
                     "SELECT id FROM agent_identities WHERE name = ?"
@@ -4640,13 +4571,9 @@ fn cmd_credentials(cmd: CredentialsCommands) -> Result<()> {
             Ok(())
         }
         CredentialsCommands::List { identity } => {
-            let db_path = db_path();
             let rt = tokio::runtime::Runtime::new()?;
             let bindings = rt.block_on(async {
-                let pool = sqlx::sqlite::SqlitePoolOptions::new()
-                    .connect(&format!("sqlite:{}", db_path.display()))
-                    .await
-                    .map_err(|e| anyhow::anyhow!("Failed to connect to database: {}", e))?;
+                let pool = db_pool().await?;
                 let rows: Vec<(String, String, String, Option<String>)> = sqlx::query_as(
                     "SELECT id, credential_name, credential_type, rotated_at FROM credential_bindings WHERE identity_id = (SELECT id FROM agent_identities WHERE name = ?)"
                 )
@@ -4712,13 +4639,9 @@ fn cmd_credentials(cmd: CredentialsCommands) -> Result<()> {
             if value.is_empty() {
                 anyhow::bail!("Credential value cannot be empty");
             }
-            let db_path = db_path();
             let rt = tokio::runtime::Runtime::new()?;
             let result = rt.block_on(async {
-                let pool = sqlx::sqlite::SqlitePoolOptions::new()
-                    .connect(&format!("sqlite:{}", db_path.display()))
-                    .await
-                    .map_err(|e| anyhow::anyhow!("Failed to connect to database: {}", e))?;
+                let pool = db_pool().await?;
                 let encrypted = aes_encrypt(&value)?;
                 let now = chrono::Utc::now().to_rfc3339();
                 sqlx::query(
@@ -4753,13 +4676,9 @@ fn cmd_credentials(cmd: CredentialsCommands) -> Result<()> {
             identity,
             credential_name,
         } => {
-            let db_path = db_path();
             let rt = tokio::runtime::Runtime::new()?;
             let result = rt.block_on(async {
-                let pool = sqlx::sqlite::SqlitePoolOptions::new()
-                    .connect(&format!("sqlite:{}", db_path.display()))
-                    .await
-                    .map_err(|e| anyhow::anyhow!("Failed to connect to database: {}", e))?;
+                let pool = db_pool().await?;
                 let result = if let Some(ref cred_name) = credential_name {
                     sqlx::query(
                         "DELETE FROM credential_bindings WHERE identity_id = (SELECT id FROM agent_identities WHERE name = ?) AND credential_name = ?"
