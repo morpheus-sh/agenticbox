@@ -88,6 +88,11 @@ install_docker() {
   elif [[ "$OS" == "macos" ]]; then
     print_info "Install Docker Desktop: https://www.docker.com/products/docker-desktop/"
   fi
+  # Piped installs have no TTY to answer a prompt: warn and continue.
+  if [[ ! -t 0 ]]; then
+    print_warn "Non-interactive install — continuing without Docker."
+    return
+  fi
   read -rp "Continue anyway? [y/N] " -n 1; echo
   [[ $REPLY =~ ^[Yy]$ ]] || exit 1
 }
@@ -95,11 +100,13 @@ install_docker() {
 fetch_release() {
   print_step "Fetching latest release..."
   local api_url="https://api.github.com/repos/${REPO}/releases/latest"
-  local tag_name
-  tag_name=$(curl -fsSL "$api_url" | grep '"tag_name":' | sed -E 's/.*"([^"]+)".*/\1/')
+  local tag_name=""
+  tag_name=$(curl -fsSL "$api_url" 2>/dev/null | grep '"tag_name":' | sed -E 's/.*"([^"]+)".*/\1/') || true
   if [[ -z "$tag_name" ]]; then
-    print_err "Failed to fetch release info"
-    exit 1
+    print_warn "No published release found for $REPO."
+    print_info "Falling back to building from source..."
+    build_from_source
+    return
   fi
   print_ok "Latest release: $tag_name"
 
@@ -131,6 +138,7 @@ build_from_source() {
   git clone --depth 1 "https://github.com/${REPO}.git" "$tmp_dir"
   cd "$tmp_dir"
   cargo build --release --bin daemon --bin agenticbox
+  mkdir -p "$BIN_DIR"
   cp target/release/daemon target/release/agenticbox "$BIN_DIR/"
   cd -
   rm -rf "$tmp_dir"
@@ -232,12 +240,11 @@ main() {
   local profile="${1:-}"
   header
   detect_os
-  install_rust
-  install_docker
   fetch_release
   install_binaries
   setup_path
   verify_install
+  install_docker
 
   # Install agent profile if specified
   if [[ -n "$profile" ]]; then

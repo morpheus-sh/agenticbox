@@ -21,6 +21,11 @@ sessions/
 
 # Internal strategy & company docs — never track
 /company/
+/strategy.md
+/founder_contract.md
+/payments.json
+/kanban.md
+/docs/ai-cofounder/
 
 # Proton Drive sync conflict files
 *# Name clash*

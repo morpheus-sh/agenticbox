@@ -6,3 +6,5 @@
 # (whole-file diff) or reports drift. Pin to LF so CI's `cargo fmt --check`
 # and a local checkout agree byte-for-byte.
 *.rs text eol=lf
+*.yml text eol=lf
+*.py text eol=lf
