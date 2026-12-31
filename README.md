@@ -3,7 +3,7 @@
 > **Run autonomous agents that touch real systems — without the nightmare.**
 > Scoped permissions, bounded execution, full audit trail. Every tool call logged in real-time. Open source. Local-first.
 
-[![License](https://img.shields.io/badge/License-MIT%20OR%20Apache--2.0-blue.svg)](LICENSE.md)
+[![License](https://img.shields.io/badge/License-MIT%20OR%20Apache--2.0-blue.svg)](#license)
 [![Rust](https://img.shields.io/badge/Rust-1.75%2B-orange.svg)](https://rustup.rs)
 [![CI](https://github.com/morpheus-sh/agenticbox/actions/workflows/ci.yml/badge.svg)](https://github.com/morpheus-sh/agenticbox/actions)
 
@@ -459,6 +459,9 @@ export PATH="/c/Program Files (x86)/Microsoft Visual Studio/2022/BuildTools/VC/T
 ## License
 
 **MIT OR Apache-2.0** — Choose whichever suits your project.
+
+- [`LICENSE-MIT`](LICENSE-MIT)
+- [`LICENSE-APACHE`](LICENSE-APACHE)
 
 ---
 

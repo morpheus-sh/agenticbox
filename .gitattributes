@@ -8,3 +8,4 @@
 *.rs text eol=lf
 *.yml text eol=lf
 *.py text eol=lf
+.gitattributes text eol=lf

@@ -46,9 +46,18 @@ def check_placeholders():
 
 
 def check_required_files():
-    for rel in ("LICENSE-MIT", "public/favicon.svg", "public/og-image.png"):
+    for rel in ("LICENSE-MIT", "LICENSE-APACHE", "public/favicon.svg", "public/og-image.png"):
         if not (ROOT / rel).exists():
             errors.append(f"missing {rel}")
+    if (ROOT / "README.md").exists() and "LICENSE.md" in (ROOT / "README.md").read_text():
+        errors.append("README.md links LICENSE.md (absent); use LICENSE-MIT / LICENSE-APACHE")
+
+
+def check_lf():
+    for rel in ("install.sh", ".gitattributes"):
+        p = ROOT / rel
+        if p.exists() and b"\r\n" in p.read_bytes():
+            errors.append(f"{rel}: CRLF line endings (breaks bash / clone round-trip)")
 
 
 def main():
@@ -56,6 +65,7 @@ def main():
     check_placeholders()
     check_site_links()
     check_release_assets()
+    check_lf()
     if errors:
         for e in errors:
             print(f"::error::{e}")
