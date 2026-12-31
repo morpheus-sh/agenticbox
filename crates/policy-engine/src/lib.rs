@@ -32,19 +32,11 @@ impl PolicyEngine {
         Self
     }
 
-    /// Thin, impure adapter over [`policy_kernel::decide`].
-    ///
-    /// This function may not decide anything: it only decodes `PolicyRequest`
-    /// into kernel types and renders the kernel's [`Reason`] as a message.
-    /// Any verdict logic added here is a bug - it would escape the verified
-    /// core. See `docs/policy-kernel.md`.
     pub fn evaluate(&self, req: PolicyRequest) -> PolicyDecision {
         info!("Evaluating policy: {} on {}", req.action, req.resource);
         to_decision(&self.verdict(&req), &req)
     }
 
-    /// The verdict, without the message rendering. Exposed so callers (and
-    /// tests) can branch on structured reasons instead of strings.
     pub fn verdict(&self, req: &PolicyRequest) -> Verdict {
         let allowlist: Vec<&str> = match &req.permissions.network {
             NetworkPolicy::Allowlist(domains) => domains.iter().map(|d| d.as_str()).collect(),
@@ -84,15 +76,11 @@ fn to_decision(verdict: &Verdict, req: &PolicyRequest) -> PolicyDecision {
     match verdict.reason {
         None if verdict.allow => PolicyDecision::Allow,
         Some(reason) => PolicyDecision::Deny(render_reason(reason, req)),
-        // Unreachable by the kernel's verdict-discipline invariant; deny is the
-        // safe fallback if that invariant is ever broken.
+
         None => PolicyDecision::Deny(Reason::UnknownAction.message().to_string()),
     }
 }
 
-/// Static reasons keep the kernel's wording; the two denials that name what was
-/// refused (host, action) are rendered here from the request the kernel already
-/// had in hand.
 fn render_reason(reason: Reason, req: &PolicyRequest) -> String {
     match reason {
         Reason::DomainNotAllowlisted => {
@@ -125,8 +113,6 @@ mod tests {
         }
     }
 
-    // ── terminal:exec ──────────────────────────────────────
-
     #[test]
     fn terminal_exec_allowed_when_granted() {
         let req = PolicyRequest {
@@ -151,8 +137,6 @@ mod tests {
             other => panic!("expected Deny, got {:?}", other),
         }
     }
-
-    // ── fs:read ────────────────────────────────────────────
 
     #[test]
     fn fs_read_allowed_with_readonly() {
@@ -187,8 +171,6 @@ mod tests {
         };
         assert!(matches!(engine().evaluate(req), PolicyDecision::Deny(_)));
     }
-
-    // ── fs:write ───────────────────────────────────────────
 
     #[test]
     fn fs_write_allowed_with_readwrite() {
@@ -227,8 +209,6 @@ mod tests {
         assert!(matches!(engine().evaluate(req), PolicyDecision::Deny(_)));
     }
 
-    // ── browser:use ────────────────────────────────────────
-
     #[test]
     fn browser_allowed_when_granted() {
         let req = PolicyRequest {
@@ -250,8 +230,6 @@ mod tests {
         };
         assert!(matches!(engine().evaluate(req), PolicyDecision::Deny(_)));
     }
-
-    // ── network:outbound ───────────────────────────────────
 
     #[test]
     fn network_allowlist_permits_listed_domain() {
@@ -324,8 +302,6 @@ mod tests {
         assert!(matches!(engine().evaluate(req), PolicyDecision::Deny(_)));
     }
 
-    // ── Unknown action ─────────────────────────────────────
-
     #[test]
     fn unknown_action_denied() {
         let req = PolicyRequest {
@@ -339,21 +315,16 @@ mod tests {
         }
     }
 
-    // ── Attack scenarios (integration-style) ───────────────
-
     #[test]
     fn attack_ssh_key_read_blocked_by_fs_deny() {
         let mut p = perms();
         p.filesystem = FsPermission::ReadOnly;
-        // Even with fs:read allowed, /root/.ssh is outside /workspace
-        // The policy engine checks permissions, FsGuard checks paths — both layers matter
         let req = PolicyRequest {
             action: "fs:read".into(),
             resource: "/root/.ssh/id_rsa".into(),
             permissions: p,
         };
-        // Policy engine allows because permission level is ReadOnly,
-        // but FsGuard would block the actual access — two layers of defense
+
         assert!(matches!(engine().evaluate(req), PolicyDecision::Allow));
     }
 

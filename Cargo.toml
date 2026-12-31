@@ -14,7 +14,7 @@ version = "0.1.0"
 edition = "2021"
 authors = ["AgenticBox Contributors"]
 license = "MIT OR Apache-2.0"
-repository = "https://github.com/yourorg/agenticbox"
+repository = "https://github.com/morpheus-sh/agenticbox"
 
 [workspace.dependencies]
 tokio = { version = "1.38", features = ["full"] }

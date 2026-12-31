@@ -79,6 +79,25 @@ Read the feature table in [`README.md`](./README.md) — it has ✅/⚠️/❌ f
 | **TypeScript** (desktop) | React 18 + Tailwind, strict mode, pnpm workspace |
 | **Git** | Branch from `main`, PR back to `main`. Conventional commits (`feat:`, `fix:`, `docs:`, `refactor:`, `test:`, `ci:`). Linear history (rebase). |
 
+### Comments — only when absolutely necessary
+
+The code must speak for itself. Do not write a comment that restates what the
+code already says, `///` narration, or doc lines that merely echo
+the signature.
+
+Write a comment only when it explains something the code cannot:
+- a non-obvious invariant or ordering constraint,
+- a security boundary (e.g. "must not follow symlinks"),
+- a workaround for an external bug, or a `// SAFETY:` claim,
+
+These exceptions are mandatory and stay: `///` doc comments on `#[derive(Parser)]`
+/ `#[derive(Subcommand)]` clap items (they are rendered as `--help` text), and
+licence/spdx headers if present. Nothing else.
+
+When you change code, delete comments that no longer apply rather than
+re-quoting the old logic. If a comment needs to be long to justify the block,
+that is a signal to rename or extract, not to narrate.
+
 ### Testing
 
 **Current state:** 196 Rust tests + 13 Python tests across all crates. All pass. Every new feature should include tests. Priority order:

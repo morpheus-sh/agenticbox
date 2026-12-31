@@ -1,15 +1,6 @@
-//! Differential test: the refactored `PolicyEngine` must be behaviourally
-//! identical to the pre-refactor implementation, which is frozen verbatim below
-//! as `legacy_evaluate` (commit 6ef4030, `crates/policy-engine/src/lib.rs`).
-//!
-//! If this test ever needs a change to pass, the kernel changed behaviour -
-//! that is a product decision, not a refactor.
-
 use policy_engine::{PolicyDecision, PolicyEngine, PolicyRequest};
 use policy_kernel::Reason;
 use shared_types::{FsPermission, NetworkPolicy, PermissionSet};
-
-// ── frozen legacy implementation (do not "fix"; it is the oracle) ───────
 
 fn legacy_evaluate(req: &PolicyRequest) -> PolicyDecision {
     match req.action.as_str() {
@@ -69,8 +60,6 @@ fn legacy_host_of(destination: &str) -> String {
     raw_host_of(destination).to_lowercase()
 }
 
-/// The kernel's `host_of` does not lowercase (it returns a slice); the
-/// message therefore names the host as written in the request.
 fn raw_host_of(destination: &str) -> String {
     let after_scheme = destination
         .split_once("://")
@@ -88,8 +77,6 @@ fn raw_host_of(destination: &str) -> String {
     host.to_string()
 }
 
-/// Mirrors the kernel's `is_loopback`: `localhost`, any `127.x.y.z`, `::1`
-/// (bracketed or bare). Every other case keeps the legacy verdict.
 fn legacy_is_loopback(host: &str) -> bool {
     if host.eq_ignore_ascii_case("localhost") {
         return true;
@@ -114,8 +101,6 @@ fn legacy_host_matches(host: &str, allowed: &str) -> bool {
     }
     host == allowed || host.ends_with(&format!(".{allowed}"))
 }
-
-// ── the matrix ──────────────────────────────────────────────────────────
 
 fn actions() -> Vec<String> {
     [
@@ -227,14 +212,13 @@ fn refactor_is_behaviourally_identical() {
         }
     }
     assert!(checked > 10_000, "matrix too small: {checked}");
-    // Sanity: the matrix exercises both arms and is not vacuously deny-only.
+
     assert!(
         allows > checked / 10,
         "only {allows}/{checked} allows - matrix is skewed"
     );
 }
 
-/// The structured verdict must agree with the rendered decision, always.
 #[test]
 fn verdict_matches_decision() {
     let engine = PolicyEngine::new();
@@ -254,8 +238,6 @@ fn verdict_matches_decision() {
                     let msg = decision_to_message(decision);
                     match reason {
                         Reason::DomainNotAllowlisted => {
-                            // Either the bare kernel wording (empty host) or
-                            // the adapter naming the host it refused.
                             assert!(
                                 msg == reason.message()
                                     || msg.ends_with(" not in allowlist")

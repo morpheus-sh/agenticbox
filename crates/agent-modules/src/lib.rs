@@ -1,19 +1,5 @@
-//! Modules: opt-in, additive behaviour for the agent loop.
-//!
-//! A module is a named object with two hooks:
-//!
-//! * [`Module::before_tool`] — return `Some(reason)` to block a tool call
-//!   before it reaches the guards. Returning `None` lets it proceed.
-//! * [`Module::after_tool`] — observe a completed tool call (allowed or
-//!   blocked). Return value is ignored; modules cannot rewrite results.
-//!
-//! Both hooks default to no-ops, so a module implements only what it needs.
-//! Modules cannot grant permissions: the guards still run after every
-//! `before_tool` check, and a module can only deny more, never allow more.
-
 use serde_json::Value;
 
-/// What the loop knows about a tool call when a module sees it.
 #[derive(Debug, Clone)]
 pub struct ToolEvent<'a> {
     pub iteration: usize,
@@ -24,20 +10,16 @@ pub struct ToolEvent<'a> {
     pub agent_message: Option<&'a str>,
 }
 
-/// A named hook bundle. See the module docs for hook semantics.
 pub trait Module: Send + Sync {
     fn name(&self) -> &str;
 
-    /// Called before the tool executes. `Some(reason)` blocks the call.
     fn before_tool(&self, _event: &ToolEvent<'_>) -> Option<String> {
         None
     }
 
-    /// Called after the tool call has been resolved (allowed or blocked).
     fn after_tool(&self, _event: &ToolEvent<'_>) {}
 }
 
-/// Ordered module list. Hooks run in registration order.
 #[derive(Default)]
 pub struct ModuleRegistry {
     modules: Vec<Box<dyn Module>>,
@@ -56,8 +38,6 @@ impl ModuleRegistry {
         Self::default()
     }
 
-    /// Register a module. Names are unique; a duplicate is rejected so a
-    /// misconfigured list fails loudly instead of silently shadowing.
     pub fn register(&mut self, module: Box<dyn Module>) -> Result<(), String> {
         let name = module.name().to_string();
         if self.modules.iter().any(|m| m.name() == name) {
@@ -67,9 +47,6 @@ impl ModuleRegistry {
         Ok(())
     }
 
-    /// Register a module, panicking on a duplicate name.
-    ///
-    /// For tests and callers that statically control the list.
     pub fn with(mut self, module: Box<dyn Module>) -> Self {
         self.register(module)
             .unwrap_or_else(|e| panic!("module registry: {e}"));
@@ -88,7 +65,6 @@ impl ModuleRegistry {
         self.modules.is_empty()
     }
 
-    /// First `Some(reason)` wins; modules cannot un-block each other.
     pub fn before_tool(&self, event: &ToolEvent<'_>) -> Option<String> {
         self.modules.iter().find_map(|m| m.before_tool(event))
     }
@@ -100,26 +76,13 @@ impl ModuleRegistry {
     }
 }
 
-/// A module shipped inside the binary, constructible by name from a manifest.
-///
-/// Adding a feature means adding one entry to [`BUILTIN`] and one file; the
-/// loop and its callers do not change. A module that fails its own
-/// construction is a load error, never a silent skip.
 pub struct ModuleSpec {
     pub name: &'static str,
     pub build: fn() -> Box<dyn Module>,
 }
 
-/// Built-in modules, selectable from an agent manifest's `[modules]` table.
-///
-/// Empty for now: the registry contract is in place, and the first real
-/// module lands here as one line plus one file.
 pub const BUILTIN: &[ModuleSpec] = &[];
 
-/// Resolve a manifest's module selection into a registry.
-///
-/// `enable` may only name modules present in [`BUILTIN`]; unknown names are
-/// an error. `disable` removes a module from the result.
 pub fn from_selection(enable: &[String], disable: &[String]) -> Result<ModuleRegistry, String> {
     let mut reg = ModuleRegistry::new();
     for name in enable {
@@ -248,7 +211,7 @@ mod tests {
         .unwrap();
         assert_eq!(reg.before_tool(&event("exec", true)), Some("first".into()));
         assert_eq!(a.load(Ordering::SeqCst), 1);
-        // short-circuit: b is consulted only if a allows
+
         assert_eq!(b.load(Ordering::SeqCst), 0);
     }
 

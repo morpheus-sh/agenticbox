@@ -69,3 +69,29 @@ jobs:
 
       - name: Run tests
         run: uv run python -m pytest tests/ -v
+
+  # ─── Distribution DoD guards: installer, site, release contract ──
+  dod-ci:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Guard distribution contract
+        run: |
+          set -euo pipefail
+          bash -n install.sh
+          python3 scripts/check_distribution_dod.py
+
+      - name: Guard internal docs are not re-added
+        run: |
+          set -euo pipefail
+          for f in strategy.md founder_contract.md payments.json kanban.md; do
+            if git ls-files --error-unmatch "$f" >/dev/null 2>&1; then
+              echo "::error::internal doc $f is tracked — keep it out of the public repo"
+              exit 1
+            fi
+          done
+          if git ls-files --error-unmatch "docs/ai-cofounder/sprint-log.md" >/dev/null 2>&1; then
+            echo "::error::docs/ai-cofounder tracked"
+            exit 1
+          fi
