@@ -109,12 +109,25 @@ AgenticBox is the layer between "agent built" and "agent deployed in production 
 > That's all you need for the demo. Docker and an LLM API are only required for
 > container mode (`agenticbox run -- cmd`) and builtin agent mode (`agenticbox run hermes`).
 
-### Build
+### Install
+
+**One-line install (prebuilt binary, macOS / Linux / Windows):**
+
+```bash
+curl -fsSL https://agenticbox.co/install.sh | sh
+```
+
+```powershell
+irm https://agenticbox.co/install.ps1 | iex
+```
+
+**From source:**
 
 ```bash
 git clone https://github.com/morpheus-sh/agenticbox.git
 cd agenticbox
 cargo build --release --bin agenticbox
+# binary: ./target/release/agenticbox
 ```
 
 ### See it work in 10 seconds
@@ -453,6 +466,8 @@ export PATH="/c/Program Files (x86)/Microsoft Visual Studio/2022/BuildTools/VC/T
 - **GitHub** — [github.com/morpheus-sh/agenticbox](https://github.com/morpheus-sh/agenticbox)
 - **Website** — [agenticbox.co](https://agenticbox.co)
 - **Twitter** — [@agenticbox](https://twitter.com/agenticbox)
+- **Blog** — [blog/](blog/) · **Case study** — [case-study/](case-study/)
+- **Security policy** — [SECURITY.md](SECURITY.md) · report vulnerabilities to security@agenticbox.co
 
 ---
 
