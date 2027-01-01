@@ -3476,6 +3476,8 @@ Do NOT skip deployment. The fix is useless if it's not deployed. Read the deploy
     );
 
     let _ = std::fs::remove_dir_all(&tempdir);
+    let _ = std::fs::remove_dir_all(&ssh_dir);
+    let _ = std::fs::remove_dir_all(&env_dir);
 
     Ok(())
 }
