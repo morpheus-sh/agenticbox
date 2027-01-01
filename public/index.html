@@ -4,9 +4,9 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <!-- Primary Meta Tags -->
-  <title>AgenticBox — The Agent Governance Platform</title>
-  <meta name="title" content="AgenticBox — The Agent Governance Platform" />
-  <meta name="description" content="The Agent Governance Platform. Deploy autonomous agents that touch real systems — safely. Scoped permissions, bounded execution, full audit trail. Every action logged in real time. Open source. Local-first." />
+  <title>AgenticBox — Block the exfiltration, prove it with a hash chain</title>
+  <meta name="title" content="AgenticBox — Block the exfiltration, prove it with a hash chain" />
+  <meta name="description" content="Run an autonomous agent, watch it try to read your ~/.ssh key and POST your .env to pastebin, and see AgenticBox block both at the policy layer before the command runs — then verify the tamper-evident audit chain. Open source, Rust, local-first." />
   <meta name="keywords" content="AI agent deployment, agent infrastructure, AI agent governance, agent governance platform, agent sandbox, production AI agents, agent permissions, deploy AI agents safely, agent execution platform, Vercel for AI agents" />
   <meta name="author" content="AgenticBox" />
   <meta name="robots" content="index, follow, max-snippet:-1, max-image-preview:large" />
@@ -15,20 +15,20 @@
   <!-- Open Graph / Facebook -->
   <meta property="og:type" content="website" />
   <meta property="og:url" content="https://agenticbox.co/" />
-  <meta property="og:title" content="AgenticBox — The Agent Governance Platform" />
-  <meta property="og:description" content="The Agent Governance Platform. Deploy autonomous agents that touch real systems — safely. Scoped permissions, bounded execution, full audit trail. Every action logged. Open source. Local-first." />
+  <meta property="og:title" content="AgenticBox — Block the exfiltration, prove it with a hash chain" />
+  <meta property="og:description" content="Run an autonomous agent, watch it try to read your ~/.ssh key and POST your .env to pastebin, and see AgenticBox block both at the policy layer before the command runs — then verify the tamper-evident audit chain. Open source, Rust, local-first." />
   <meta property="og:site_name" content="AgenticBox" />
   <meta property="og:image" content="https://agenticbox.co/og-image.png" />
-  <meta property="og:image:alt" content="AgenticBox — The Agent Governance Platform" />
+  <meta property="og:image:alt" content="AgenticBox — Block the exfiltration, prove it with a hash chain" />
   <meta property="og:locale" content="en_US" />
 
   <!-- Twitter Card -->
   <meta name="twitter:card" content="summary_large_image" />
   <meta name="twitter:url" content="https://agenticbox.co/" />
-  <meta name="twitter:title" content="AgenticBox — The Agent Governance Platform" />
-  <meta name="twitter:description" content="The Agent Governance Platform. Deploy autonomous agents that touch real systems — safely. Scoped permissions, bounded execution, full audit trail. Every action logged. Open source." />
+  <meta name="twitter:title" content="AgenticBox — Block the exfiltration, prove it with a hash chain" />
+  <meta name="twitter:description" content="Run an autonomous agent, watch it try to read your ~/.ssh key and POST your .env to pastebin, and see AgenticBox block both at the policy layer before the command runs — then verify the tamper-evident audit chain. Open source, Rust, local-first." />
   <meta name="twitter:image" content="https://agenticbox.co/og-image.png" />
-  <meta name="twitter:image:alt" content="AgenticBox — The Agent Governance Platform" />
+  <meta name="twitter:image:alt" content="AgenticBox — Block the exfiltration, prove it with a hash chain" />
   <meta name="twitter:site" content="@agenticbox" />
   <meta name="twitter:creator" content="@agenticbox" />
 
@@ -379,9 +379,9 @@
   <div class="ghost-word" aria-hidden="true">AGENTICBOX</div>
   <div class="container">
     <div class="hero-headline">
-      <span class="hero-tag">The Agent Governance Platform</span>
-      <h1>Deploy agents that do real work — <em>safely</em></h1>
-      <p class="hero-sub">// scoped permissions, bounded execution, full audit trail — every action logged in real time. Open source. Local-first.</p>
+      <span class="hero-tag">Agent governance · audit-grade</span>
+      <h1>An agent tried to exfiltrate your <em>.env</em>.<br>AgenticBox blocked it — and proved it.</h1>
+      <p class="hero-sub">// block the read of ~/.ssh/deploy_key. block the POST to pastebin. log every decision in a SHA-256 chain you can verify. one command, thirty seconds, no Docker, no API key.</p>
     </div>
 
     <!-- Terminal demo IS the hero -->
@@ -393,7 +393,7 @@
         </div>
         <div id="asciinema-player"></div>
       </div>
-      <p style="text-align:center;font-family:var(--font-mono);font-size:0.65rem;color:var(--text-muted);margin-top:8px;opacity:0.6">Illustrative — based on real enforcement output from <code style="color:var(--neon)">agenticbox run demo</code></p>
+      <p style="text-align:center;font-family:var(--font-mono);font-size:0.65rem;color:var(--text-muted);margin-top:8px;opacity:0.6">Live output from <code style="color:var(--neon)">agenticbox run demo</code> — no Docker, no API key required</p>
     </div>
 
     <!-- Install commands below the demo -->
@@ -426,7 +426,7 @@
   <div class="container">
     <div class="section-header">
       <span class="section-tag">// from agent built to agent deployed</span>
-      <h2 class="section-title">How it <em>works</em></h2>
+      <h2 class="section-title">See it <em>block</em> in 30 seconds</h2>
       <p class="section-sub">Five commands. That's the whole loop — from kicking the tires to shipping to production with a tamper-evident audit trail.</p>
     </div>
     <div class="cli-steps">
@@ -573,6 +573,8 @@ commands = [<span class="str">"pip install hermes-agent"</span>]
         </div>
       </article>
     </div>
+
+    <p class="feature-note" style="font-family:var(--font-mono);font-size:0.72rem;color:var(--text-dim);margin-top:10px;">What the sandbox does and does not protect against yet: <a href="/use-cases/security" style="color:var(--neon);text-decoration:none;">read the security model</a> · <a href="https://github.com/morpheus-sh/agenticbox/blob/main/SECURITY.md" target="_blank" rel="noopener" style="color:var(--neon);text-decoration:none;">SECURITY.md</a></p>
   </div>
 </section>
 
