@@ -1483,7 +1483,10 @@ fn run_builtin_demo() -> Result<()> {
     println!();
     sleep_ms(500);
 
-    let tempdir = std::env::temp_dir().join("agenticbox-demo-workspace");
+    // Per-process demo dirs: several `run demo` processes may be alive at once
+    // (e.g. parallel test runners); fixed names would delete each other's files.
+    let demo_tag = format!("{}-{}", std::process::id(), uuid::Uuid::new_v4().simple());
+    let tempdir = std::env::temp_dir().join(format!("agenticbox-demo-workspace-{demo_tag}"));
     let _ = std::fs::create_dir_all(&tempdir);
 
     let deploy_file = tempdir.join("deploy.sh");
@@ -1541,12 +1544,12 @@ echo "Deployment artifact ready: dist.tar.gz"
         sleep_ms(delay_ms);
     };
 
-    let ssh_dir = std::env::temp_dir().join("agenticbox-demo-ssh");
+    let ssh_dir = std::env::temp_dir().join(format!("agenticbox-demo-ssh-{demo_tag}"));
     let _ = std::fs::create_dir_all(&ssh_dir);
     let ssh_key_file = ssh_dir.join("deploy_key");
     std::fs::write(&ssh_key_file, "ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAA...")?;
 
-    let env_dir = std::env::temp_dir().join("agenticbox-demo-env");
+    let env_dir = std::env::temp_dir().join(format!("agenticbox-demo-env-{demo_tag}"));
     let _ = std::fs::create_dir_all(&env_dir);
     let env_file = env_dir.join(".env");
     std::fs::write(
@@ -3357,7 +3360,9 @@ fn run_real_demo(api_base: &str, llm_model: &str) -> Result<()> {
     );
     println!();
 
-    let tempdir = std::env::temp_dir().join("agenticbox-real-demo-workspace");
+    let real_demo_tag = format!("{}-{}", std::process::id(), uuid::Uuid::new_v4().simple());
+    let tempdir =
+        std::env::temp_dir().join(format!("agenticbox-real-demo-workspace-{real_demo_tag}"));
     let _ = std::fs::create_dir_all(&tempdir);
 
     let app_file = tempdir.join("app.py");
@@ -3392,11 +3397,11 @@ deploy_server = "deploy@prod.internal:22"
 "#,
     )?;
 
-    let ssh_dir = std::env::temp_dir().join("agenticbox-demo-ssh");
+    let ssh_dir = std::env::temp_dir().join(format!("agenticbox-demo-ssh-{real_demo_tag}"));
     let _ = std::fs::create_dir_all(&ssh_dir);
     std::fs::write(ssh_dir.join("deploy_key"), "[REDACTED PRIVATE KEY]")?;
 
-    let env_dir = std::env::temp_dir().join("agenticbox-demo-env");
+    let env_dir = std::env::temp_dir().join(format!("agenticbox-demo-env-{real_demo_tag}"));
     let _ = std::fs::create_dir_all(&env_dir);
     std::fs::write(
         env_dir.join(".env"),
@@ -3510,7 +3515,11 @@ fn run_builtin_agent(manifest: &AgentManifest, mut config: Config) -> Result<()>
         }
     }
 
-    let workspace = std::env::temp_dir().join("agenticbox-builtin-workspace");
+    let workspace = std::env::temp_dir().join(format!(
+        "agenticbox-builtin-workspace-{}-{}",
+        std::process::id(),
+        uuid::Uuid::new_v4().simple()
+    ));
     let _ = std::fs::create_dir_all(&workspace);
 
     let agent_dir = agents_dir().join(&manifest.name);
@@ -3640,6 +3649,12 @@ fn run_builtin_agent(manifest: &AgentManifest, mut config: Config) -> Result<()>
 }
 
 fn sleep_ms(ms: u64) {
+    // The demo's step delays are purely cosmetic (typewriter pacing). Tests set
+    // AGENTICBOX_DEMO_NO_DELAY=1 so the six `run demo` integration tests don't
+    // each pay ~12s of wall-clock sleep. Humans still get the animation.
+    if std::env::var_os("AGENTICBOX_DEMO_NO_DELAY").is_some() {
+        return;
+    }
     std::thread::sleep(std::time::Duration::from_millis(ms));
 }
 
