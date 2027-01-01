@@ -22,17 +22,18 @@ jobs:
         with:
           components: clippy, rustfmt
 
-      - name: Cache cargo registry + build
+      # Registry + git checkouts are small, change only with Cargo.lock, and
+      # are worth restoring. `target/` is NOT cached: a fresh runner rebuilds
+      # the workspace in a few seconds, while restoring and re-saving a
+      # 100 MB target archive cost 29s of the 60s job.
+      - name: Cache cargo registry
         uses: actions/cache@v4
         with:
           path: |
             ~/.cargo/registry
             ~/.cargo/git
-            target
-          # Pin the key to Cargo.lock only: a Cargo.toml edit that does not
-          # change dependencies should not throw away a 100 MB target cache.
-          key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}
-          restore-keys: ${{ runner.os }}-cargo-
+          key: ${{ runner.os }}-cargo-registry-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: ${{ runner.os }}-cargo-registry-
 
       - name: Check formatting
         run: cargo fmt --all -- --check
