@@ -22,14 +22,16 @@ jobs:
         with:
           components: clippy, rustfmt
 
-      - name: Cache cargo registry
+      - name: Cache cargo registry + build
         uses: actions/cache@v4
         with:
           path: |
             ~/.cargo/registry
             ~/.cargo/git
             target
-          key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock', '**/Cargo.toml') }}
+          # Pin the key to Cargo.lock only: a Cargo.toml edit that does not
+          # change dependencies should not throw away a 100 MB target cache.
+          key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}
           restore-keys: ${{ runner.os }}-cargo-
 
       - name: Check formatting
@@ -38,11 +40,13 @@ jobs:
       - name: Clippy (default members — daemon + crates, skip Tauri desktop)
         run: cargo clippy -p daemon -p agenticbox-cli -p audit-log -p fs-guard -p model-router -p network-control -p policy-engine -p sandbox-core -p session-manager -p shared-types -p tool-protocol -p agent-loop -p agent-modules -p harness-core -p plugin-builtin-tools -p policy-kernel -- -D warnings
 
-      - name: Build (default members)
-        run: cargo build --verbose
+      - name: Install nextest
+        uses: taiki-e/install-action@nextest
 
+      # Clippy already builds every default-member target; a separate
+      # `cargo build` step only re-checks the same artifacts.
       - name: Run tests
-        run: cargo test --verbose
+        run: cargo nextest run --no-fail-fast
 
   # ─── Python agent-runtime: lint + test ──────────────────────────
   python-ci:

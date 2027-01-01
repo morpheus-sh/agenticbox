@@ -2,7 +2,7 @@ use chrono::{DateTime, Utc};
 use fs2::FileExt;
 use serde::{Deserialize, Serialize};
 use std::fs::{File, OpenOptions};
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use thiserror::Error;
 use uuid::Uuid;
@@ -159,8 +159,20 @@ impl AuditLogger {
             std::fs::create_dir_all(parent)?;
         }
 
+        // Take the file lock around the tail read: on Windows a locked range
+        // rejects readers (os error 33) and a concurrent writer may be mid-way
+        // through truncate/rewrite of a torn tail.
         let (last_hash, next_seq) = if path.exists() {
-            read_chain_tail(&path)?
+            // 1) take the exclusive lock first, 2) read *through that same
+            // handle* — on Windows a second open() of a file another handle has
+            // locked fails with os error 33, so opening a separate read handle
+            // (as read_chain_tail does) deadlocks against the writer.
+            let mut file = OpenOptions::new().read(true).write(true).open(&path)?;
+            file.lock_exclusive()?;
+            let mut content = String::new();
+            file.read_to_string(&mut content)?;
+            let _ = file.unlock();
+            read_chain_tail_from_str(&content)?
         } else {
             ("genesis".to_string(), 1u64)
         };
@@ -629,6 +641,31 @@ fn read_chain_tail(path: &Path) -> Result<(String, u64), AuditError> {
     let entries = read_all_entries(path)?;
     Ok(match entries.last() {
         Some(last) => (last.self_hash.clone(), last.seq + 1),
+        None => ("genesis".to_string(), 1),
+    })
+}
+
+/// Chain tail from already-read log content, tolerating a torn/partial final
+/// line left by a concurrent writer. Any corrupt line that is not the last one
+/// is still an error.
+fn read_chain_tail_from_str(content: &str) -> Result<(String, u64), AuditError> {
+    let lines: Vec<&str> = content.lines().filter(|l| !l.trim().is_empty()).collect();
+    let last_idx = lines.len().saturating_sub(1);
+    let mut last: Option<AuditEntry> = None;
+    for (i, line) in lines.iter().enumerate() {
+        match serde_json::from_str::<AuditEntry>(line) {
+            Ok(entry) => last = Some(entry),
+            Err(_) if i == last_idx => {}
+            Err(e) => {
+                return Err(AuditError::CorruptLine {
+                    line_no: i + 1,
+                    detail: e.to_string(),
+                });
+            }
+        }
+    }
+    Ok(match last {
+        Some(entry) => (entry.self_hash.clone(), entry.seq + 1),
         None => ("genesis".to_string(), 1),
     })
 }

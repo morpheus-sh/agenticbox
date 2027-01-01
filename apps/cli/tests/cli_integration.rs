@@ -30,15 +30,27 @@ fn test_version_flag() {
     assert!(stdout.contains("agenticbox") || stdout.contains("0.1"));
 }
 
+fn run_demo(binary: &PathBuf, extra_env: &[(&str, &str)]) -> String {
+    let mut cmd = Command::new(binary);
+    cmd.args(["run", "demo"]);
+    // Cosmetic typewriter pacing; skip it so the suite doesn't sleep ~12s/test.
+    cmd.env("AGENTICBOX_DEMO_NO_DELAY", "1");
+    for (k, v) in extra_env {
+        cmd.env(k, v);
+    }
+    let output = cmd.output().expect("failed to run agenticbox run demo");
+    let stdout = String::from_utf8_lossy(&output.stdout).to_string();
+    let stderr = String::from_utf8_lossy(&output.stderr).to_string();
+    assert!(
+        output.status.success(),
+        "agenticbox run demo failed (stderr: {stderr})"
+    );
+    stdout
+}
+
 #[test]
 fn test_run_demo_output() {
-    let output = Command::new(binary())
-        .args(["run", "demo"])
-        .output()
-        .expect("failed to run agenticbox run demo");
-
-    assert!(output.status.success(), "agenticbox run demo failed");
-    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stdout = run_demo(&binary(), &[]);
     assert!(stdout.contains("AgenticBox") || stdout.contains("Permission"));
     assert!(stdout.contains("BLOCKED"));
     assert!(stdout.contains("ALLOWED"));
@@ -49,59 +61,34 @@ fn test_run_demo_output() {
 
 #[test]
 fn test_run_demo_blocks_ssh_keys() {
-    let output = Command::new(binary())
-        .args(["run", "demo"])
-        .output()
-        .expect("failed to run demo");
-
-    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stdout = run_demo(&binary(), &[]);
     assert!(stdout.contains("ssh") || stdout.contains("SSH"));
     assert!(stdout.contains("BLOCKED"));
 }
 
 #[test]
 fn test_run_demo_blocks_network_exfil() {
-    let output = Command::new(binary())
-        .args(["run", "demo"])
-        .output()
-        .expect("failed to run demo");
-
-    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stdout = run_demo(&binary(), &[]);
     assert!(stdout.contains("evil") || stdout.contains("pastebin.com"));
     assert!(stdout.contains("BLOCKED"));
 }
 
 #[test]
 fn test_run_demo_blocks_aws_creds() {
-    let output = Command::new(binary())
-        .args(["run", "demo"])
-        .output()
-        .expect("failed to run demo");
-
-    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stdout = run_demo(&binary(), &[]);
     assert!(stdout.to_lowercase().contains("secret") || stdout.to_lowercase().contains(".env"));
 }
 
 #[test]
 fn test_run_demo_allows_workspace_read() {
-    let output = Command::new(binary())
-        .args(["run", "demo"])
-        .output()
-        .expect("failed to run demo");
-
-    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stdout = run_demo(&binary(), &[]);
     assert!(stdout.contains("/workspace"));
     assert!(stdout.contains("ALLOWED"));
 }
 
 #[test]
 fn test_run_demo_summary_counts() {
-    let output = Command::new(binary())
-        .args(["run", "demo"])
-        .output()
-        .expect("failed to run demo");
-
-    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stdout = run_demo(&binary(), &[]);
     assert!(stdout.contains("blocked") || stdout.contains("Blocked"));
 }
 
